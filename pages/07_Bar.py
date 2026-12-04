@@ -1,1225 +1,281 @@
+"""Casa Bala read-only finance and operations dashboard for Hayashi Room Service.
+
+The kitchen and reception own order status changes. This dashboard never writes orders.
+"""
+from datetime import datetime, timedelta, time, date
+from io import BytesIO
+from zoneinfo import ZoneInfo
+from html import escape
+import calendar
+
+import pandas as pd
 import streamlit as st
-
 from database.db import get_connection
-from datetime import timedelta
 
-# =========================================================
-# НАСТРОЙКИ
-# =========================================================
-st.set_page_config(
-    page_title="Bar Operations",
-    page_icon="🍸",
-    layout="wide"
-)
+st.set_page_config(page_title="Admin · Casa Bala", page_icon="📊", layout="wide")
+st.markdown("""
+<style>
+.stApp {background: radial-gradient(circle at top,#231c13 0%,#090d14 58%,#05070b 100%);color:#f4e4bf}
+[data-testid="stHeader"]{background:transparent}
+.block-container{max-width:1450px;padding-top:1rem}
+h1,h2,h3{color:#f6d778!important}
+[data-testid="stMetric"], [data-testid="stVerticalBlockBorderWrapper"]{
+ background:rgba(16,24,36,.88);border:1px solid rgba(212,175,55,.35);border-radius:14px;padding:10px}
+.cb-active{border-left:6px solid #ffba54;background:#332718;padding:12px;border-radius:10px;margin:8px 0}
+.cb-ready{border-left:6px solid #42cc86;background:#103c30;padding:12px;border-radius:10px;margin:8px 0}
+.cb-room{font-size:24px;font-weight:850;color:#f7d16e}
+</style>
+""", unsafe_allow_html=True)
 
-
-# =========================================================
-# ВИЗУАЛЕН СТИЛ
-# =========================================================
-st.markdown(
-    """
-    <style>
-    .stApp {
-        background:
-            radial-gradient(
-                circle at top,
-                rgba(28, 23, 15, 0.96) 0%,
-                rgba(7, 10, 15, 0.98) 45%,
-                rgba(3, 5, 8, 1) 100%
-            );
-        color: #F5E6C8;
-    }
-
-    [data-testid="stHeader"] {
-        background: transparent !important;
-    }
-
-    footer {
-        visibility: hidden;
-    }
-
-    .block-container {
-        max-width: 1250px;
-        padding-top: 0.7rem;
-        padding-bottom: 2rem;
-    }
-
-    h1, h2, h3, p, label, span {
-        color: #F5E6C8;
-    }
-
-    div[data-testid="stMetric"] {
-        background: rgba(16, 20, 28, 0.78);
-        border: 1px solid rgba(212, 175, 55, 0.42);
-        border-radius: 14px;
-        padding: 16px;
-    }
-
-    div[data-testid="stButton"] button,
-    div[data-testid="stFormSubmitButton"] button {
-        min-height: 42px !important;
-        border-radius: 10px !important;
-        font-weight: 800 !important;
-    }
-
-    div[data-testid="stButton"] button[kind="primary"],
-    div[data-testid="stFormSubmitButton"] button[kind="primary"] {
-        background:
-            linear-gradient(
-                135deg,
-                #B98528 0%,
-                #D4AF37 48%,
-                #F5D77B 100%
-            ) !important;
-        border: 1px solid #F5D77B !important;
-        color: #101010 !important;
-    }
-
-    @media only screen and (max-width: 768px) {
-        .block-container {
-            padding-top: 0.3rem;
-            padding-left: 0.7rem;
-            padding-right: 0.7rem;
-        }
-    }
-    </style>
-    """,
-    unsafe_allow_html=True
-)
-
-
-# =========================================================
-# ДОСТЪП
-# =========================================================
+# Keep the existing bar-panel password and independent session login.
 BAR_PASSWORD = "bar2026"
-
 if "bar_auth" not in st.session_state:
     st.session_state.bar_auth = False
-
-
 if not st.session_state.bar_auth:
-
-    st.title("🍸 Bar Operations")
-
-    st.caption(
-        "Панел за напитки от Room Service и бар зоните"
-    )
-
-    password = st.text_input(
-        "Парола",
-        type="password",
-        key="bar_password"
-    )
-
-    if st.button(
-        "Вход",
-        key="bar_login",
-        type="primary",
-        use_container_width=True
-    ):
+    st.title("🔐 Admin · Casa Bala")
+    password = st.text_input("Парола", type="password", key="cb_password")
+    if st.button("Вход", type="primary"):
         if password == BAR_PASSWORD:
             st.session_state.bar_auth = True
             st.rerun()
-
         else:
-            st.error(
-                "Невалидна парола."
-            )
-
+            st.error("Невалидна парола.")
     st.stop()
 
+SOFIA = ZoneInfo("Europe/Sofia")
+UTC = ZoneInfo("UTC")
+STATUS_BG = {
+    "NEW": "🔴 Нова", "PREPARING": "🟡 В подготовка",
+    "READY": "🟢 Готова от Casa Bala", "DELIVERING": "🚚 Доставя се",
+    "COMPLETED": "✅ Приключена", "CANCELLED": "❌ Отказана",
+}
 
 
-# =========================================================
-# TABLE NUMBER
-# =========================================================
-table_number = st.session_state.get(
-    "table_number",
-    1
-)
-
-
-
-# =========================================================
-# ПОМОЩНИ ФУНКЦИИ
-# =========================================================
-def normalize_text(value):
-    return str(
-        value or ""
-    ).strip().lower()
-
-
-def is_bar_item(item_name):
-    normalized_name = normalize_text(
-        item_name
-    )
-
-    return any(
-        keyword in normalized_name
-        for keyword in BAR_KEYWORDS
-    )
-
-
-def format_datetime(value):
-
+def local_dt(value):
     if value is None:
-        return ""
-
-    try:
-
-        # България = UTC+3
-        local_time = value + timedelta(hours=3)
-
-        return local_time.strftime(
-            "%d.%m.%Y %H:%M"
-        )
-
-    except Exception:
-        return str(value)
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    return value.astimezone(SOFIA)
 
 
-def close_connection(
-    cur,
-    conn
-):
-    try:
-        if cur is not None:
-            cur.close()
-
-    finally:
-        if conn is not None:
-            conn.close()
+def fmt_dt(value):
+    converted = local_dt(value)
+    return converted.strftime("%d.%m.%Y %H:%M") if converted else ""
 
 
-def get_item_status_label(status):
-    labels = {
-        "NEW": "🔴 Нова",
-        "PREPARING": "🟡 Подготвя се",
-        "READY": "🟢 Готова",
-        "DELIVERING": "🚚 Доставя се",
-        "COMPLETED": "✅ Завършена",
-        "CANCELLED": "❌ Отказана"
-    }
-
-    normalized_status = str(
-        status or "NEW"
-    ).strip().upper()
-
-    return labels.get(
-        normalized_status,
-        normalized_status
-    )
-
-
-# =========================================================
-# ЗАРЕЖДАНЕ НА ROOM SERVICE НАПИТКИ
-# =========================================================
-def get_room_service_bar_items():
-    conn = None
-    cur = None
-
-    try:
-        conn = get_connection()
-        cur = conn.cursor()
-
-        cur.execute(
-            """
-            SELECT
-                rso.id AS order_id,
-                hr.room_number,
-                rso.created_at,
-                rso.order_status,
-                rso.total_amount,
-                rsoi.id AS order_item_id,
-                rsoi.item_name,
-                rsoi.quantity,
-                rsoi.unit_price,
-                rsoi.notes,
-                rsoi.item_status
-            FROM room_service_orders rso
-            JOIN hotel_rooms hr
-                ON hr.id = rso.room_id
-            JOIN room_service_order_items rsoi
-                ON rsoi.order_id = rso.id
-            WHERE UPPER(TRIM(rso.order_status))
-                  <> 'COMPLETED'
-              AND UPPER(TRIM(rsoi.item_status))
-                  NOT IN (
-                      'COMPLETED',
-                      'CANCELLED'
-                  )
-            ORDER BY
-                rso.created_at ASC,
-                rso.id ASC,
-                rsoi.id ASC
-            """
-        )
-
-        all_rows = cur.fetchall()
-
-        return all_rows
-
-    finally:
-        close_connection(
-            cur,
-            conn
-        )
-
-# =========================================================
-# LOBBY BAR ПОРЪЧКИ
-# =========================================================
-def get_lobby_bar_orders():
-
+def get_orders():
+    """Read the full order history. Never use 24h cutoff for archived records."""
     conn = get_connection()
     cur = conn.cursor()
-
     try:
-
-        cur.execute(
-            """
-            SELECT
-                lbo.id,
-                lbo.table_number,
-                lbo.created_at,
-                lbo.order_status,
-                lbo.total_amount,
-
-                lbi.id,
-                lbi.item_name,
-                lbi.quantity,
-                lbi.unit_price,
-                lbi.item_status
-
-            FROM lobby_bar_orders lbo
-            JOIN lobby_bar_order_items lbi
-                ON lbi.order_id = lbo.id
-
-            WHERE UPPER(TRIM(lbo.order_status))
-                  <> 'COMPLETED'
-              AND COALESCE(
-                    lbi.department,
-                    'BAR'
-                  ) = 'BAR'
-
-            ORDER BY
-                lbo.created_at ASC,
-                lbo.id ASC,
-                lbi.id ASC
-            """
-        )
-
-        return cur.fetchall()
-
+        cur.execute("""
+            SELECT o.id, r.room_number, o.created_at, o.updated_at,
+                   o.completed_at, COALESCE(o.order_status,'NEW'),
+                   COALESCE(o.total_amount,0),
+                   i.id, i.item_name, COALESCE(i.quantity,0),
+                   COALESCE(i.unit_price,0), COALESCE(i.item_status,'NEW'),
+                   COALESCE(i.notes,'')
+            FROM room_service_orders o
+            JOIN hotel_rooms r ON r.id = o.room_id
+            LEFT JOIN room_service_order_items i ON i.order_id = o.id
+            ORDER BY o.created_at DESC, o.id DESC, i.id
+        """)
+        rows = cur.fetchall()
     finally:
         cur.close()
         conn.close()
-        # =========================================================
-# ПРОМЯНА НА СТАТУС НА LOBBY BAR АРТИКУЛ
-# =========================================================
-def update_lobby_bar_item_status(
-    order_item_id,
-    order_id,
-    new_status
-):
-    allowed_statuses = {
-        "NEW",
-        "PREPARING",
-        "READY",
-        "DELIVERING",
-        "COMPLETED",
-        "CANCELLED"
-    }
-
-    normalized_status = str(
-        new_status or ""
-    ).strip().upper()
-
-    if normalized_status not in allowed_statuses:
-        raise ValueError(
-            "Невалиден статус на артикула."
-        )
-
-    conn = get_connection()
-    cur = conn.cursor()
-
-    try:
-        cur.execute(
-            """
-            UPDATE lobby_bar_order_items
-            SET item_status = %s
-            WHERE id = %s
-              AND order_id = %s
-            """,
-            (
-                normalized_status,
-                order_item_id,
-                order_id
-            )
-        )
-
-        if cur.rowcount == 0:
-            raise ValueError(
-                "Lobby Bar артикулът не е намерен."
-            )
-
-        # Проверяваме състоянието на цялата поръчка.
-        cur.execute(
-            """
-            SELECT
-                COUNT(*) AS total_items,
-
-                COUNT(*) FILTER (
-                    WHERE UPPER(TRIM(item_status))
-                          IN (
-                              'COMPLETED',
-                              'CANCELLED'
-                          )
-                ) AS finished_items,
-
-                COUNT(*) FILTER (
-                    WHERE UPPER(TRIM(item_status))
-                          = 'DELIVERING'
-                ) AS delivering_items,
-
-                COUNT(*) FILTER (
-                    WHERE UPPER(TRIM(item_status))
-                          = 'READY'
-                ) AS ready_items,
-
-                COUNT(*) FILTER (
-                    WHERE UPPER(TRIM(item_status))
-                          = 'PREPARING'
-                ) AS preparing_items
-
-            FROM lobby_bar_order_items
-            WHERE order_id = %s
-            """,
-            (order_id,)
-        )
-
-        status_row = cur.fetchone()
-
-        total_items = int(
-            status_row[0] or 0
-        )
-
-        finished_items = int(
-            status_row[1] or 0
-        )
-
-        delivering_items = int(
-            status_row[2] or 0
-        )
-
-        ready_items = int(
-            status_row[3] or 0
-        )
-
-        preparing_items = int(
-            status_row[4] or 0
-        )
-
-        if (
-            total_items > 0
-            and finished_items == total_items
-        ):
-            order_status = "COMPLETED"
-
-        elif delivering_items > 0:
-            order_status = "DELIVERING"
-
-        elif (
-            total_items > 0
-            and ready_items + finished_items
-            == total_items
-        ):
-            order_status = "READY"
-
-        elif preparing_items > 0:
-            order_status = "PREPARING"
-
-        else:
-            order_status = "NEW"
-
-        if order_status == "COMPLETED":
-            cur.execute(
-                """
-                UPDATE lobby_bar_orders
-                SET
-                    order_status = 'COMPLETED',
-                    updated_at = CURRENT_TIMESTAMP,
-                    completed_at = CURRENT_TIMESTAMP
-                WHERE id = %s
-                """,
-                (order_id,)
-            )
-
-        else:
-            cur.execute(
-                """
-                UPDATE lobby_bar_orders
-                SET
-                    order_status = %s,
-                    updated_at = CURRENT_TIMESTAMP,
-                    completed_at = NULL
-                WHERE id = %s
-                """,
-                (
-                    order_status,
-                    order_id
-                )
-            )
-
-        conn.commit()
-
-    except Exception:
-        conn.rollback()
-        raise
-
-    finally:
-        cur.close()
-        conn.close()
-# =========================================================
-# БРОЙ ROOM SERVICE НАПИТКИ ПО СТАТУС
-# =========================================================
-def get_room_service_bar_counts(
-    rows
-):
-    counts = {
-        "NEW": 0,
-        "PREPARING": 0,
-        "READY": 0,
-        "OTHER": 0
-    }
-
-    for row in rows:
-        item_status = str(
-            row[10] or "NEW"
-        ).strip().upper()
-
-        if item_status in counts:
-            counts[item_status] += 1
-
-        else:
-            counts["OTHER"] += 1
-
-    return counts
-
-
-# =========================================================
-# ПРОМЯНА НА СТАТУСА НА ЕДИН BAR АРТИКУЛ
-#
-# Не променя общия статус на цялата Room Service поръчка.
-# Така кухнята и барът работят независимо.
-# =========================================================
-def update_room_service_bar_item_status(
-    order_item_id,
-    new_status
-):
-    allowed_statuses = {
-        "NEW",
-        "PREPARING",
-        "READY",
-        "DELIVERING",
-        "COMPLETED",
-        "CANCELLED"
-    }
-
-    normalized_status = str(
-        new_status or ""
-    ).strip().upper()
-
-    if normalized_status not in allowed_statuses:
-        raise ValueError(
-            "Невалиден статус на напитката."
-        )
-
-    conn = None
-    cur = None
-
-    try:
-        conn = get_connection()
-        cur = conn.cursor()
-
-        cur.execute(
-            """
-            UPDATE room_service_order_items
-            SET item_status = %s
-            WHERE id = %s
-            """,
-            (
-                normalized_status,
-                order_item_id
-            )
-        )
-
-        if cur.rowcount == 0:
-            raise ValueError(
-                "Артикулът не е намерен."
-            )
-
-        conn.commit()
-
-    except Exception:
-        if conn is not None:
-            conn.rollback()
-
-        raise
-
-    finally:
-        close_connection(
-            cur,
-            conn
-        )
-
-
-# =========================================================
-# ГРУПИРАНЕ НА НАПИТКИТЕ ПО ROOM SERVICE ПОРЪЧКА
-# =========================================================
-def group_room_service_bar_orders(
-    rows
-):
     orders = {}
-
     for row in rows:
-        order_id = row[0]
-
-        if order_id not in orders:
-            orders[order_id] = {
-                "room_number": row[1],
-                "created_at": row[2],
-                "order_status": row[3],
-                "total_amount": float(
-                    row[4] or 0
-                ),
-                "items": []
-            }
-
-        orders[order_id]["items"].append(
-            {
-                "order_item_id": row[5],
-                "item_name": row[6],
-                "quantity": int(
-                    row[7] or 0
-                ),
-                "unit_price": float(
-                    row[8] or 0
-                ),
-                "notes": row[9],
-                "item_status": str(
-                    row[10] or "NEW"
-                ).strip().upper()
-            }
-        )
-
-    return orders
+        oid = row[0]
+        if oid not in orders:
+            orders[oid] = dict(id=oid, room=str(row[1]), created=row[2],
+                               updated=row[3], completed=row[4],
+                               status=str(row[5]).upper(), total=float(row[6]), items=[])
+        if row[7] is not None:
+            orders[oid]['items'].append(dict(id=row[7], name=row[8],
+                qty=int(row[9]), price=float(row[10]), status=str(row[11]).upper(),
+                notes=row[12]))
+    return list(orders.values())
 
 
-# =========================================================
-# ГОРНА ЧАСТ
-# =========================================================
-title_col, logout_col = st.columns(
-    [5, 1],
-    vertical_alignment="center"
-)
-
-with title_col:
-    st.title(
-        "🍸 Bar Operations"
-    )
-
-    st.caption(
-        "Room Service и бар обслужване"
-    )
-
-with logout_col:
-    if st.button(
-        "🚪 Изход",
-        key="bar_logout",
-        use_container_width=True
-    ):
-        st.session_state.bar_auth = False
-        st.rerun()
+def status_label(status):
+    return STATUS_BG.get(status, status)
 
 
-# =========================================================
-# АВТОМАТИЧНО ОБНОВЯВАНЕ НА BAR OPERATIONS
-# =========================================================
+def order_card(order, show_items=True):
+    with st.container(border=True):
+        left, right = st.columns([4, 2])
+        with left:
+            st.markdown(f'<div class="cb-room">🛎️ Стая {escape(order["room"])} · Поръчка #{order["id"]}</div>', unsafe_allow_html=True)
+            st.caption(f'Постъпила: {fmt_dt(order["created"])}')
+        with right:
+            st.metric("Стойност", f'€ {order["total"]:,.2f}')
+            st.write(status_label(order['status']))
+        if show_items:
+            for item in order['items']:
+                st.write(f'• {item["name"]} × {item["qty"]} · € {item["price"] * item["qty"]:.2f} · {status_label(item["status"])}')
+                if item['notes']:
+                    st.caption(f'📝 {item["notes"]}')
+        if order['status'] == 'READY':
+            st.success('Casa Bala е приключила подготовката. Очаква доставка/приключване от рецепция.')
 
-@st.fragment(run_every="60s")
-def bar_live_dashboard():
 
-    # =========================================================
-    # ЗАРЕЖДАНЕ НА ROOM SERVICE НАПИТКИТЕ
-    # =========================================================
+def last_month(today):
+    first_this = today.replace(day=1)
+    end_prev = first_this - timedelta(days=1)
+    return end_prev.replace(day=1), end_prev
 
+
+def excel_data(orders):
+    """Exactly the filtered orders and their items, with financial subtotal."""
+    order_rows = []
+    item_rows = []
+    for order in orders:
+        order_rows.append({"Поръчка №":order['id'], "Стая":order['room'],
+            "Дата и час":fmt_dt(order['created']), "Статус":status_label(order['status']),
+            "Приключена на":fmt_dt(order['completed']), "Сума EUR":order['total']})
+        for item in order['items']:
+            item_rows.append({"Поръчка №":order['id'],"Стая":order['room'],
+                "Дата и час":fmt_dt(order['created']),"Артикул":item['name'],
+                "Количество":item['qty'],"Ед. цена EUR":item['price'],
+                "Общо EUR":item['qty']*item['price'],"Статус":status_label(item['status']),
+                "Бележки":item['notes']})
+    order_rows.append({"Поръчка №":"СУБТОТАЛ", "Сума EUR":sum(o['total'] for o in orders)})
+    output = BytesIO()
+    with pd.ExcelWriter(output, engine='openpyxl') as writer:
+        pd.DataFrame(order_rows,columns=["Поръчка №","Стая","Дата и час","Статус","Приключена на","Сума EUR"]).to_excel(writer,index=False,sheet_name="Поръчки")
+        pd.DataFrame(item_rows,columns=["Поръчка №","Стая","Дата и час","Артикул","Количество","Ед. цена EUR","Общо EUR","Статус","Бележки"]).to_excel(writer,index=False,sheet_name="Артикули")
+        for sheet in writer.book:
+            sheet.freeze_panes = 'A2'
+            sheet.auto_filter.ref = sheet.dimensions
+            for col in sheet.columns:
+                letter = col[0].column_letter
+                sheet.column_dimensions[letter].width = min(42,max(14,max(len(str(cell.value or '')) for cell in col)+2))
+    return output.getvalue()
+
+
+header, exit_col = st.columns([7,1])
+header.title('📊 Admin · Casa Bala')
+header.caption('Hayashi Residence · Room Service · оперативни статуси и финансови справки')
+if exit_col.button('🚪 Изход'):
+    st.session_state.bar_auth = False
+    st.rerun()
+
+@st.fragment(run_every='30s')
+def live_overview():
     try:
-        room_service_bar_rows = (
-            get_room_service_bar_items()
-        )
-
+        orders = get_orders()
     except Exception as error:
-        st.error(
-            "Room Service напитките не могат "
-            "да бъдат заредени."
-            "\n\n"
-            f"Причина: {error}"
-        )
+        st.error(f'Грешка при четене от Neon: {error}')
+        return
+    active = [o for o in orders if o['status'] in ('NEW','PREPARING')]
+    ready = [o for o in orders if o['status'] == 'READY']
+    completed = [o for o in orders if o['status'] == 'COMPLETED']
+    a,b,c,d = st.columns(4)
+    a.metric('🔴 Активни',len(active))
+    b.metric('🟢 Готови от Casa Bala',len(ready))
+    c.metric('✅ Приключени',len(completed))
+    d.metric('💶 Приключен оборот',f'€ {sum(o["total"] for o in completed):,.2f}')
+    st.caption('Оборотът тук е стойността на приключените поръчки, не потвърдено плащане.')
+    st.markdown('### 🔴 Активни поръчки · само наблюдение')
+    if not active:
+        st.info('Няма активни поръчки.')
+    for order in active:
+        order_card(order)
+    st.markdown('### 🟢 Готови от Casa Bala · чакат доставяне')
+    if not ready:
+        st.info('Няма поръчки със статус READY.')
+    for order in ready:
+        order_card(order)
 
-        room_service_bar_rows = []
 
-    bar_counts = get_room_service_bar_counts(
-        room_service_bar_rows
-    )
-
-    # =========================================================
-    # ЗАРЕЖДАНЕ НА LOBBY BAR ПОРЪЧКИТЕ
-    # =========================================================
-
+view = st.radio('Раздел', ['📡 Жив статус','🧾 Сметки по стаи · 24 часа','📚 Постоянен архив и оборот'],horizontal=True)
+if view == '📡 Жив статус':
+    live_overview()
+else:
     try:
-        lobby_rows = get_lobby_bar_orders()
-
+        orders = get_orders()
     except Exception as error:
-        st.error(
-            "Lobby Bar поръчките не могат "
-            "да бъдат заредени."
-            "\n\n"
-            f"Причина: {error}"
-        )
-
-        lobby_rows = []
-    
-    
-    lobby_order_ids = {
-        row[0]
-        for row in lobby_rows
-    }
-    
-    lobby_order_count = len(
-        lobby_order_ids
-    )
-    
-    # =========================================================
-    # KPI
-    # =========================================================
-    metric_col1, metric_col2, metric_col3 = st.columns(
-        3
-    )
-    
-    with metric_col1:
-        st.metric(
-            "🔴 Нови поръчки",
-            bar_counts["NEW"]
-        )
-    
-    with metric_col2:
-        st.metric(
-            "🟡 Подготвят се",
-            bar_counts["PREPARING"]
-        )
-    
-    with metric_col3:
-        st.metric(
-            "🟢 Готови за доставка",
-            bar_counts["READY"]
-        )
-    
-    
-    st.divider()
-    
-    
-    # =========================================================
-    # ИЗГЛЕДИ
-    # =========================================================
-    ROOM_SERVICE_VIEW = (
-        "🏨 Room Service "
-        f"({len(room_service_bar_rows)})"
-    )
-    
-    LOBBY_BAR_VIEW = (
-        "🍸 Lobby Bar "
-        f"({lobby_order_count})"
-    )
-    
-    bar_views = [
-        ROOM_SERVICE_VIEW,
-        LOBBY_BAR_VIEW
-    ]
-    
-    
-    if "bar_view" not in st.session_state:
-        st.session_state.bar_view = ROOM_SERVICE_VIEW
-    
-    
-    if st.session_state.bar_view not in bar_views:
-        st.session_state.bar_view = ROOM_SERVICE_VIEW
-    
-    
-    bar_view = st.radio(
-        "Bar изглед",
-        bar_views,
-        horizontal=True,
-        label_visibility="collapsed",
-        key="bar_view"
-    )
-    
-    
-    st.divider()
-    
-    
-    # =========================================================
-    # ROOM SERVICE BAR ИЗГЛЕД
-    # =========================================================
-    if bar_view == ROOM_SERVICE_VIEW:
-    
-        st.subheader(
-            "🏨 Room Service поръчки"
-        )
-    
-        st.caption(
-            "Показват се всички активни Room Service "
-            "поръчки за обслужване на гостите."
-        )
-    
-        room_service_bar_orders = (
-            group_room_service_bar_orders(
-                room_service_bar_rows
-            )
-        )
-    
-        if not room_service_bar_orders:
-    
-            st.success(
-                "Няма активни напитки за Room Service."
-            )
-    
+        st.error(f'Грешка при четене от Neon: {error}')
+        st.stop()
+    now = datetime.now(SOFIA)
+    if view == '🧾 Сметки по стаи · 24 часа':
+        st.subheader('🧾 Сметки по стаи · последните 24 часа')
+        st.caption('24-часовият прозорец важи само за този изглед. Данните не се изтриват от Neon.')
+        recent = [o for o in orders if local_dt(o['created']) and local_dt(o['created']) >= now-timedelta(hours=24)]
+        rooms = sorted(set(o['room'] for o in recent))
+        if not rooms:
+            st.info('Няма поръчки през последните 24 часа.')
+        for room in rooms:
+            group = [o for o in recent if o['room'] == room]
+            with st.expander(f'🏨 Стая {room} · {len(group)} поръчки · € {sum(o["total"] for o in group):,.2f}',expanded=True):
+                for order in group:
+                    order_card(order)
+    else:
+        st.subheader('📚 Постоянен архив · история и финансови справки')
+        st.caption('Историята се чете от Neon без ограничение от 24 часа. Няма автоматично изтриване.')
+        today = now.date()
+        prev_start, prev_end = last_month(today)
+        period = st.selectbox('Период',['Текущ месец','Изминал месец','Последни 7 дни','Последни 30 дни','Цялата история','По избор'])
+        if period == 'Текущ месец':
+            start,end = today.replace(day=1),today
+        elif period == 'Изминал месец':
+            start,end = prev_start,prev_end
+        elif period == 'Последни 7 дни':
+            start,end = today-timedelta(days=6),today
+        elif period == 'Последни 30 дни':
+            start,end = today-timedelta(days=29),today
+        elif period == 'Цялата история':
+            start,end = date.min,date.max
         else:
-            item_status_options = [
-                "NEW",
-                "PREPARING",
-                "READY",
-                "DELIVERING",
-                "COMPLETED",
-                "CANCELLED"
-            ]
-    
-            for order_id, order_data in (
-                room_service_bar_orders.items()
-            ):
-                with st.container(
-                    border=True
-                ):
-                    title_column, time_column = st.columns(
-                        [5, 2]
-                    )
-    
-                    with title_column:
-                        st.subheader(
-                            "🍸 Room Service "
-                            f"поръчка #{order_id}"
-                        )
-    
-                        st.markdown(
-                            "### 🏨 "
-                            f"Стая №"
-                            f"{order_data['room_number']}"
-                        )
-    
-                    with time_column:
-                        if order_data["created_at"]:
-                            st.caption(
-                                "Получена: "
-                                f"{format_datetime(
-                                    order_data['created_at']
-                                )}"
-                            )
-    
-                        st.write(
-                            "**Общ статус на поръчката:** "
-                            f"{order_data['order_status']}"
-                        )
-    
-                    st.markdown(
-                        "#### Напитки"
-                    )
-    
-                    for item in order_data["items"]:
-                        with st.container(
-                            border=True
-                        ):
-                            item_col, qty_col, price_col = (
-                                st.columns([5, 1, 2])
-                            )
-    
-                            with item_col:
-                                st.markdown(
-                                    f"""
-                                    <div style="
-                                        color:#5DE0FF;
-                                        font-size:26px;
-                                        font-weight:800;
-                                        margin-bottom:6px;
-                                    ">
-                                        {item['item_name']}
-                                    </div>
-                                    """,
-                                    unsafe_allow_html=True
-                                )
-    
-                                st.write(
-                                    "Статус: "
-                                    f"{get_item_status_label(
-                                        item['item_status']
-                                    )}"
-                                )
-    
-                                if item["notes"]:
-                                    st.caption(
-                                        "📝 "
-                                        f"{item['notes']}"
-                                    )
-    
-                            with qty_col:
-                                st.write(
-                                    f"x{item['quantity']}"
-                                )
-    
-                            with price_col:
-                                item_total = (
-                                    item["unit_price"]
-                                    * item["quantity"]
-                                )
-    
-                                st.write(
-                                    f"€ {item_total:.2f}"
-                                )
-    
-                            with st.form(
-                                key=(
-                                    "bar_item_form_"
-                                    f"{item['order_item_id']}"
-                                ),
-                                clear_on_submit=False
-                            ):
-                                form_col1, form_col2 = (
-                                    st.columns(
-                                        [2, 3],
-                                        vertical_alignment="bottom"
-                                    )
-                                )
-    
-                                with form_col1:
-                                    selected_status = (
-                                        st.selectbox(
-                                            "Статус на напитката",
-                                            item_status_options,
-                                            index=(
-                                                item_status_options.index(
-                                                    item[
-                                                        "item_status"
-                                                    ]
-                                                )
-                                                if item[
-                                                    "item_status"
-                                                ]
-                                                in item_status_options
-                                                else 0
-                                            ),
-                                            format_func=(
-                                                get_item_status_label
-                                            ),
-                                            key=(
-                                                "bar_item_status_"
-                                                f"{item[
-                                                    'order_item_id'
-                                                ]}"
-                                            )
-                                        )
-                                    )
-    
-                                with form_col2:
-                                    save_item_status = (
-                                        st.form_submit_button(
-                                            "💾 Запази статуса",
-                                            type="primary",
-                                            use_container_width=True
-                                        )
-                                    )
-    
-                                if save_item_status:
-                                    try:
-                                        update_room_service_bar_item_status(
-                                            order_item_id=(
-                                                item[
-                                                    "order_item_id"
-                                                ]
-                                            ),
-                                            new_status=(
-                                                selected_status
-                                            )
-                                        )
-    
-                                        st.rerun(scope="fragment")
-    
-                                    except Exception as error:
-                                        st.error(
-                                            "Статусът не беше "
-                                            "обновен."
-                                            "\n\n"
-                                            f"Причина: {error}"
-                                        )
-    
-    
-    # =========================================================
-    # LOBBY BAR ИЗГЛЕД
-    # =========================================================
-    elif bar_view == LOBBY_BAR_VIEW:
-    
-        st.subheader(
-            "🍸 Lobby Bar поръчки"
-        )
-    
-        st.caption(
-            "Активни поръчки от масите в Lobby Bar."
-        )
-    
-        if not lobby_rows:
-    
-            st.success(
-                "Няма активни Lobby Bar поръчки."
-            )
-    
+            start,end = st.date_input('От дата',today.replace(day=1)),st.date_input('До дата',today)
+        if start > end:
+            st.warning('Началната дата трябва да е преди крайната.')
+            st.stop()
+        c1,c2,c3 = st.columns([2,2,3])
+        rooms = sorted({o['room'] for o in orders})
+        chosen_rooms = c1.multiselect('Стаи',rooms,default=[])
+        chosen_statuses = c2.multiselect('Статус',list(STATUS_BG),default=[] ,format_func=status_label)
+        query = c3.text_input('🔎 Търси номер на поръчка, стая или артикул').strip().casefold()
+        filtered = []
+        for order in orders:
+            created = local_dt(order['created'])
+            if not created or not (start <= created.date() <= end):
+                continue
+            if chosen_rooms and order['room'] not in chosen_rooms:
+                continue
+            if chosen_statuses and order['status'] not in chosen_statuses:
+                continue
+            haystack = ' '.join([str(order['id']),order['room']]+[i['name'] for i in order['items']]).casefold()
+            if query and query not in haystack:
+                continue
+            filtered.append(order)
+        subtotal = sum(o['total'] for o in filtered)
+        finalized = sum(o['total'] for o in filtered if o['status'] == 'COMPLETED')
+        x,y,z = st.columns(3)
+        x.metric('Поръчки в справката',len(filtered))
+        y.metric('Субтотал · всички избрани',f'€ {subtotal:,.2f}')
+        z.metric('Приключен оборот · избрани',f'€ {finalized:,.2f}')
+        st.caption('Субтоталът включва всички избрани статуси, включително неприключени или отказани. За финансов оборот използвай „Приключен оборот“. Това не е отчет за получени плащания.')
+        display = pd.DataFrame([{
+            '№':o['id'],'Дата и час':fmt_dt(o['created']), 'Стая':o['room'],
+            'Статус':status_label(o['status']), 'Сума €':round(o['total'],2),
+            'Артикули':', '.join(f'{i["name"]} ×{i["qty"]}' for i in o['items'])
+        } for o in filtered],columns=['№','Дата и час','Стая','Статус','Сума €','Артикули'])
+        st.dataframe(display,hide_index=True,use_container_width=True)
+        if filtered:
+            try:
+                st.download_button('📥 Изтегли филтрираната справка в Excel',
+                    data=excel_data(filtered),file_name='Casa_Bala_Room_Service_report.xlsx',
+                    mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                    type='primary',use_container_width=True)
+            except ImportError:
+                st.error('За Excel експорта добави openpyxl в requirements.txt.')
+            with st.expander('🔍 Детайли на поръчките'):
+                for order in filtered:
+                    order_card(order)
         else:
-            lobby_orders = {}
-    
-            for row in lobby_rows:
-                order_id = row[0]
-    
-                if order_id not in lobby_orders:
-                    lobby_orders[order_id] = {
-                        "table_number": row[1],
-                        "created_at": row[2],
-                        "order_status": str(
-                            row[3] or "NEW"
-                        ).strip().upper(),
-                        "total_amount": float(
-                            row[4] or 0
-                        ),
-                        "items": []
-                    }
-    
-                lobby_orders[order_id][
-                    "items"
-                ].append(
-                    {
-                        "order_item_id": row[5],
-                        "item_name": row[6],
-                        "quantity": int(
-                            row[7] or 0
-                        ),
-                        "unit_price": float(
-                            row[8] or 0
-                        ),
-                        "item_status": str(
-                            row[9] or "NEW"
-                        ).strip().upper()
-                    }
-                )
-    
-            lobby_status_options = [
-                "NEW",
-                "PREPARING",
-                "READY",
-                "DELIVERING",
-                "COMPLETED",
-                "CANCELLED"
-            ]
-    
-            for order_id, order_data in (
-                lobby_orders.items()
-            ):
-                with st.container(
-                    border=True
-                ):
-                    title_col, details_col = (
-                        st.columns([5, 2])
-                    )
-    
-                    with title_col:
-                        st.subheader(
-                            "🍸 Lobby Bar "
-                            f"поръчка #{order_id}"
-                        )
-    
-                        st.markdown(
-                            "### 🍽️ "
-                            f"Маса №"
-                            f"{order_data['table_number']}"
-                        )
-    
-                    with details_col:
-                        if order_data["created_at"]:
-                            st.caption(
-                                "Получена: "
-                                f"{format_datetime(
-                                    order_data[
-                                        'created_at'
-                                    ]
-                                )}"
-                            )
-    
-                        st.write(
-                            "**Общ статус:** "
-                            f"{get_item_status_label(
-                                order_data[
-                                    'order_status'
-                                ]
-                            )}"
-                        )
-    
-                        st.metric(
-                            "Общо",
-                            "€ "
-                            f"{order_data[
-                                'total_amount'
-                            ]:.2f}"
-                        )
-    
-                    st.markdown(
-                        "#### Артикули"
-                    )
-    
-                    for item in order_data["items"]:
-                        with st.container(
-                            border=True
-                        ):
-                            item_col, qty_col, price_col = (
-                                st.columns([5, 1, 2])
-                            )
-    
-                            with item_col:
-                                st.write(
-                                    f"**{item[
-                                        'item_name'
-                                    ]}**"
-                                )
-    
-                                st.write(
-                                    "Статус: "
-                                    f"{get_item_status_label(
-                                        item[
-                                            'item_status'
-                                        ]
-                                    )}"
-                                )
-    
-                            with qty_col:
-                                st.write(
-                                    f"x{item['quantity']}"
-                                )
-    
-                            with price_col:
-                                item_total = (
-                                    item["unit_price"]
-                                    * item["quantity"]
-                                )
-    
-                                st.write(
-                                    f"€ {item_total:.2f}"
-                                )
-    
-                            with st.form(
-                                key=(
-                                    "lobby_item_form_"
-                                    f"{item[
-                                        'order_item_id'
-                                    ]}"
-                                ),
-                                clear_on_submit=False
-                            ):
-                                form_col1, form_col2 = (
-                                    st.columns(
-                                        [2, 3],
-                                        vertical_alignment=(
-                                            "bottom"
-                                        )
-                                    )
-                                )
-    
-                                with form_col1:
-                                    selected_status = (
-                                        st.selectbox(
-                                            "Статус",
-                                            lobby_status_options,
-                                            index=(
-                                                lobby_status_options.index(
-                                                    item[
-                                                        "item_status"
-                                                    ]
-                                                )
-                                                if item[
-                                                    "item_status"
-                                                ]
-                                                in lobby_status_options
-                                                else 0
-                                            ),
-                                            format_func=(
-                                                get_item_status_label
-                                            ),
-                                            key=(
-                                                "lobby_status_"
-                                                f"{item[
-                                                    'order_item_id'
-                                                ]}"
-                                            )
-                                        )
-                                    )
-    
-                                with form_col2:
-                                    save_lobby_status = (
-                                        st.form_submit_button(
-                                            "💾 Запази статуса",
-                                            type="primary",
-                                            use_container_width=True
-                                        )
-                                    )
-    
-                                if save_lobby_status:
-                                    try:
-                                        update_lobby_bar_item_status(
-                                            order_item_id=(
-                                                item[
-                                                    "order_item_id"
-                                                ]
-                                            ),
-                                            order_id=order_id,
-                                            new_status=(
-                                                selected_status
-                                            )
-                                        )
-    
-                                        st.rerun(scope="fragment")
-    
-                                    except Exception as error:
-                                        st.error(
-                                            "Статусът не беше "
-                                            "обновен."
-                                            "\n\n"
-                                            f"Причина: {error}"
-                                        )
-    # =========================================================
-    # БРАНДИРАНЕ
-    # =========================================================
+            st.info('Няма поръчки по избраните филтри.')
 
-    st.divider()
-
-    st.caption(
-        "Powered by HMITSEVAPPS"
-    )
-
-
-# =========================================================
-# СТАРТИРАНЕ НА LIVE BAR DASHBOARD
-# =========================================================
-
-bar_live_dashboard()
+st.caption('Powered by HMITSEVAPPS')
