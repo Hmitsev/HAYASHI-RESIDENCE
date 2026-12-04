@@ -315,9 +315,6 @@ def update_room_service_order_status(
         ).strip().upper()
 
         allowed_statuses = (
-            "NEW",
-            "PREPARING",
-            "READY",
             "DELIVERING",
             "COMPLETED"
         )
@@ -339,17 +336,21 @@ def update_room_service_order_status(
                     ELSE NULL
                 END
             WHERE id = %s
+              AND ((%s = 'DELIVERING' AND order_status = 'READY')
+                OR (%s = 'COMPLETED' AND order_status IN ('READY','DELIVERING')))
             """,
             (
                 normalized_status,
                 normalized_status,
-                order_id
+                order_id,
+                normalized_status,
+                normalized_status
             )
         )
 
         if cur.rowcount == 0:
             raise ValueError(
-                "Room Service поръчката не е намерена."
+                "Поръчката не е готова за тази стъпка или вече е приключена."
             )
 
         conn.commit()
@@ -596,7 +597,7 @@ def get_new_room_service_notifications():
             """
             SELECT COUNT(*)
             FROM room_service_orders
-            WHERE UPPER(TRIM(order_status)) = 'NEW'
+            WHERE UPPER(TRIM(order_status)) IN ('NEW', 'READY')
             """
         )
 
@@ -1298,10 +1299,7 @@ def sync_spa_charges():
                         ''
                     )
                 )
-            ) IN (
-                'CONFIRMED',
-                'COMPLETED'
-            )
+            ) = 'COMPLETED'
               AND COALESCE(
                     sr.total_amount,
                     0
@@ -1415,6 +1413,7 @@ def sync_activity_charges():
 # =====================================
 # АВТОМАТИЧНО ОБНОВЯВАНЕ НА РЕЦЕПЦИЯТА
 # =====================================
+
 
 @st.fragment(run_every="30s")
 def reception_live_dashboard():
@@ -1916,540 +1915,34 @@ def reception_live_dashboard():
     # =====================================
     
     if view_mode == SPA_VIEW:
-    
-        spa_view_options = [
-            "📋 Активни заявки",
-            "📅 SPA календар",
-            "🗄️ Архив"
-        ]
-    
-        if "spa_subview" not in st.session_state:
-            st.session_state.spa_subview = "📋 Активни заявки"
-    
-        if st.session_state.spa_subview not in spa_view_options:
-            st.session_state.spa_subview = "📋 Активни заявки"
-    
-        spa_subview = st.radio(
-            "SPA изглед",
-            spa_view_options,
-            horizontal=True,
-            label_visibility="collapsed",
-            key="spa_subview"
-        )
-    
-        st.divider()
-    
-        # =====================================
-        # АКТИВНИ SPA ЗАЯВКИ
-        # =====================================
-    
-        if spa_subview == "📋 Активни заявки":
-    
+        st.subheader("💆 SPA и Фитнес · статус от специализирания панел")
+        st.caption("Само визуализация. Резервации, цени и приключване се управляват от Спа и Фитнес.")
+        try:
+            conn = get_connection()
+            cur = conn.cursor()
             try:
-                spa_rows = get_spa_requests()
-    
-            except Exception as error:
-                st.error(
-                    "SPA заявките не могат да бъдат заредени."
-                    "\n\n"
-                    f"Причина: {error}"
-                )
-                return
-    
-            st.markdown(
-                """
-                <div style="
-                    color:#D4AF37;
-                    font-size:28px;
-                    font-weight:900;
-                    margin-bottom:15px;
-                ">
-                    🧘 SPA ЗАЯВКИ
-                </div>
-                """,
-                unsafe_allow_html=True
-            )
-    
-            spa_col1, spa_col2 = st.columns(2)
-    
-            with spa_col1:
-                st.metric(
-                    "Активни SPA заявки",
-                    len(spa_rows)
-                )
-    
-            with spa_col2:
-                displayed_new_spa_count = sum(
-                    1
-                    for row in spa_rows
-                    if str(row[4] or "").strip().upper() == "NEW"
-                )
-    
-                st.metric(
-                    "Нови SPA заявки",
-                    displayed_new_spa_count
-                )
-    
-            st.divider()
-    
-            if not spa_rows:
-                st.success(
-                    "Няма активни SPA заявки."
-                )
-    
-            else:
-                spa_statuses = [
-                    "NEW",
-                    "CONTACTED",
-                    "CONFIRMED",
-                    "COMPLETED",
-                    "CANCELLED"
-                ]
-    
-                spa_status_labels = {
-                    "NEW": "🔴 NEW",
-                    "CONTACTED": "🟡 CONTACTED",
-                    "CONFIRMED": "🟢 CONFIRMED",
-                    "COMPLETED": "✅ COMPLETED",
-                    "CANCELLED": "❌ CANCELLED"
-                }
-    
-                spa_time_options = [
-                    "09:00",
-                    "10:00",
-                    "11:00",
-                    "12:00",
-                    "13:00",
-                    "14:00",
-                    "15:00",
-                    "16:00",
-                    "17:00",
-                    "18:00",
-                    "19:00"
-                ]
-    
-                for spa_row in spa_rows:
-    
-                    request_id = spa_row[0]
-                    room_number = spa_row[1]
-                    service_name = spa_row[2]
-                    guest_message = spa_row[3]
-    
-                    request_status = str(
-                        spa_row[4] or "NEW"
-                    ).strip().upper()
-    
-                    created_at = spa_row[5]
-                    saved_date = spa_row[6]
-                    saved_time = spa_row[7]
-                    saved_duration = spa_row[8] or 60
-                    saved_total_amount = float(
-                        spa_row[9] or 0
-                    )
-    
-                    with st.container(border=True):
-    
-                        title_col, status_col = st.columns(
-                            [5, 2]
-                        )
-    
-                        with title_col:
-                            st.subheader(
-                                f"🧘 SPA заявка #{request_id}"
-                            )
-    
-                            st.markdown(
-                                f"### 🛎️ Стая №{room_number}"
-                            )
-    
-                            st.write(
-                                f"**Услуга:** {service_name}"
-                            )
-    
-                        with status_col:
-                            st.write(
-                                "Статус: "
-                                f"{spa_status_labels.get(
-                                    request_status,
-                                    request_status
-                                )}"
-                            )
-    
-                            if created_at:
-                                st.caption(
-                                    "Получена: "
-                                    f"{created_at.strftime('%d.%m.%Y %H:%M')}"
-                                )
-    
-                        st.markdown(
-                            "#### Съобщение от госта"
-                        )
-    
-                        st.info(guest_message)
-    
-                        with st.form(
-                            key=f"spa_status_form_{request_id}",
-                            clear_on_submit=False
-                        ):
-    
-                            selected_spa_status = st.selectbox(
-                                "Статус",
-                                spa_statuses,
-                                index=(
-                                    spa_statuses.index(request_status)
-                                    if request_status in spa_statuses
-                                    else 0
-                                ),
-                                key=f"spa_status_select_{request_id}"
-                            )
-    
-                            reservation_col1, reservation_col2 = (
-                                st.columns(2)
-                            )
-    
-                            with reservation_col1:
-                                selected_reservation_date = (
-                                    st.date_input(
-                                        "Дата на резервацията",
-                                        value=(
-                                            saved_date
-                                            if saved_date is not None
-                                            else "today"
-                                        ),
-                                        key=f"spa_date_{request_id}"
-                                    )
-                                )
-    
-                            current_time = (
-                                saved_time.strftime("%H:%M")
-                                if saved_time is not None
-                                else "09:00"
-                            )
-    
-                            with reservation_col2:
-                                selected_time_text = st.selectbox(
-                                    "Час",
-                                    spa_time_options,
-                                    index=(
-                                        spa_time_options.index(
-                                            current_time
-                                        )
-                                        if current_time
-                                        in spa_time_options
-                                        else 0
-                                    ),
-                                    key=f"spa_time_{request_id}"
-                                )
-    
-                            duration_options = [
-                                30,
-                                60,
-                                90,
-                                120
-                            ]
-    
-                            duration_minutes = st.selectbox(
-                                "Продължителност",
-                                duration_options,
-                                index=(
-                                    duration_options.index(
-                                        saved_duration
-                                    )
-                                    if saved_duration
-                                    in duration_options
-                                    else 1
-                                ),
-                                format_func=lambda value: (
-                                    f"{value} минути"
-                                ),
-                                key=f"spa_duration_{request_id}"
-                            )
-                            spa_total_amount = st.number_input(
-                                "Цена на SPA услугата (€)",
-                                min_value=0.00,
-                                value=saved_total_amount,
-                                step=1.00,
-                                format="%.2f",
-                                key=f"spa_total_amount_{request_id}",
-                                help=(
-                                    "Цената се добавя към стаята само при "
-                                    "CONFIRMED или COMPLETED."
-                                )
-                           )
-    
-                            save_spa_status = (
-                                st.form_submit_button(
-                                    "💾 Запази статуса и резервацията",
-                                    type="primary",
-                                    use_container_width=True
-                                )
-                            )
-                            if save_spa_status:
-                                try:
-                                    from datetime import time
-    
-                                    (
-                                        selected_hour,
-                                        selected_minute
-                                    ) = map(
-                                        int,
-                                        selected_time_text.split(":")
-                                    )
-    
-                                    selected_reservation_time = time(
-                                        selected_hour,
-                                        selected_minute
-                                    )
-    
-                                    update_spa_request_status(
-                                        request_id=request_id,
-                                        new_status=selected_spa_status,
-                                        reservation_date=(
-                                            selected_reservation_date
-                                        ),
-                                        reservation_time=(
-                                            selected_reservation_time
-                                        ),
-                                        duration_minutes=duration_minutes,
-                                        total_amount=spa_total_amount
-                                    )
-    
-                                    st.rerun(scope="fragment")
-    
-                                except Exception as error:
-                                    st.error(
-                                        "SPA заявката не беше "
-                                        "обновена.\n\n"
-                                        f"Причина: {error}"
-                                    )
-    
-        # =====================================
-        # SPA КАЛЕНДАР    
-        # =====================================
-    
-        elif spa_subview == "📅 SPA календар":
-    
-            from datetime import date
-    
-            st.markdown(
-                """
-                <div style="
-                    color:#D4AF37;
-                    font-size:28px;
-                    font-weight:900;
-                    margin-bottom:15px;
-                ">
-                    📅 SPA КАЛЕНДАР
-                </div>
-                """,
-                unsafe_allow_html=True
-            )
-    
-            calendar_date = st.date_input(
-                "Изберете дата",
-                value=date.today(),
-                key="spa_calendar_date"
-            )
-    
-            try:
-                calendar_reservations = (
-                    get_confirmed_spa_reservations(
-                        calendar_date
-                    )
-                )
-    
-            except Exception as error:
-                st.error(
-                    "SPA календарът не може да бъде зареден."
-                    "\n\n"
-                    f"Причина: {error}"
-                )
-                return
-    
-            reserved_by_time = {
-                row[4].strftime("%H:%M"): row
-                for row in calendar_reservations
-                if row[4] is not None
-            }
-    
-            spa_time_options = [
-                "09:00",
-                "10:00",
-                "11:00",
-                "12:00",
-                "13:00",
-                "14:00",
-                "15:00",
-                "16:00",
-                "17:00",
-                "18:00",
-                "19:00"
-            ]
-    
-            st.caption(
-                f"График за "
-                f"{calendar_date.strftime('%d.%m.%Y')}"
-            )
-    
-            for row_start in range(
-                0,
-                len(spa_time_options),
-                4
-            ):
-                time_columns = st.columns(4)
-    
-                row_times = spa_time_options[
-                    row_start:row_start + 4
-                ]
-    
-                for column, time_text in zip(
-                    time_columns,
-                    row_times
-                ):
-                    with column:
-                        reservation = reserved_by_time.get(
-                            time_text
-                        )
-    
-                        if reservation is None:
-                            st.success(
-                                f"🟢 {time_text}\n\nСвободно"
-                            )
-    
-                        else:
-                            reservation_id = reservation[0]
-                            room_number = reservation[1]
-                            service_name = reservation[2]
-    
-                            st.error(
-                                f"🔴 {time_text}\n\n"
-                                f"Стая {room_number}\n\n"
-                                f"{service_name}\n\n"
-                                f"Заявка #{reservation_id}"
-                            )
-    
-        # =====================================
-        # SPA АРХИВ
-        # =====================================
-    
-        elif spa_subview == "🗄️ Архив":
-    
-            st.markdown(
-                """
-                <div style="
-                    color:#D4AF37;
-                    font-size:28px;
-                    font-weight:900;
-                    margin-bottom:15px;
-                ">
-                    🗄️ SPA АРХИВ
-                </div>
-                """,
-                unsafe_allow_html=True
-            )
-    
-            try:
-                archived_spa_rows = (
-                    get_archived_spa_requests()
-                )
-    
-            except Exception as error:
-                st.error(
-                    "SPA архивът не може да бъде зареден."
-                    "\n\n"
-                    f"Причина: {error}"
-                )
-                return
-    
-            if not archived_spa_rows:
-                st.info(
-                    "Все още няма архивирани SPA заявки."
-                )
-    
-            else:
-                for archive_row in archived_spa_rows:
-    
-                    request_id = archive_row[0]
-                    room_number = archive_row[1]
-                    service_name = archive_row[2]
-                    guest_message = archive_row[3]
-    
-                    request_status = str(
-                        archive_row[4] or ""
-                    ).strip().upper()
-    
-                    reservation_date = archive_row[6]
-                    reservation_time = archive_row[7]
-                    duration_minutes = archive_row[8]
-                    completed_at = archive_row[9]
-    
-                    status_label = (
-                        "✅ Приключена"
-                        if request_status == "COMPLETED"
-                        else "❌ Отказана"
-                    )
-    
-                    with st.container(border=True):
-    
-                        archive_col1, archive_col2 = (
-                            st.columns([5, 2])
-                        )
-    
-                        with archive_col1:
-                            st.subheader(
-                                f"SPA заявка #{request_id}"
-                            )
-    
-                            st.markdown(
-                                f"### 🛎️ Стая №{room_number}"
-                            )
-    
-                            st.write(
-                                f"**Услуга:** {service_name}"
-                            )
-    
-                            if guest_message:
-                                st.info(guest_message)
-    
-                        with archive_col2:
-                            st.write(
-                                f"**Статус:** {status_label}"
-                            )
-    
-                            if reservation_date:
-                                st.write(
-                                    "**Дата:** "
-                                    f"{reservation_date.strftime('%d.%m.%Y')}"
-                                )
-    
-                            if reservation_time:
-                                st.write(
-                                    "**Час:** "
-                                    f"{reservation_time.strftime('%H:%M')}"
-                                )
-    
-                            if duration_minutes:
-                                st.write(
-                                    "**Продължителност:** "
-                                    f"{duration_minutes} минути"
-                                )
-    
-                            if completed_at:
-                                st.caption(
-                                    "Архивирана: "
-                                    f"{completed_at.strftime('%d.%m.%Y %H:%M')}"
-                                )
-    
-        # =====================================
-        # КРАЙ НА SPA ИЗГЛЕДА
-        # =====================================
-        st.divider()
-    
-        st.caption(
-            "Powered by HMITSEVAPPS"
-        )
-    
+                cur.execute("""SELECT s.id, r.room_number, s.service_name, s.request_status,
+                         s.created_at, s.reservation_date, s.reservation_time,
+                         s.total_amount FROM spa_requests s
+                         JOIN hotel_rooms r ON r.id=s.room_id
+                         WHERE s.request_status NOT IN ('COMPLETED','CANCELLED')
+                         ORDER BY s.created_at DESC""")
+                spa_rows = cur.fetchall()
+            finally:
+                cur.close()
+                conn.close()
+        except Exception as error:
+            st.error(f"SPA статусите не могат да се заредят: {error}")
+            return
+        if not spa_rows:
+            st.info("Няма активни SPA/Фитнес заявки.")
+        for row in spa_rows:
+            with st.container(border=True):
+                st.markdown(f"### 🛎️ Стая {row[1]} · {row[2]}")
+                st.write(f"Заявка #{row[0]} · **{row[3]}** · € {float(row[7] or 0):.2f}")
+                st.caption(f"Създадена: {row[4]} · Резервация: {row[5] or '—'} {row[6] or ''}")
         return
+
     # =====================================
     # СМЕТКИ ПО СТАИ
     # =====================================
@@ -2866,14 +2359,10 @@ def reception_live_dashboard():
     
                 if view_mode == ACTIVE_VIEW:
     
-                    room_service_statuses = [
-                        "NEW",
-                        "PREPARING",
-                        "READY",
-                        "DELIVERING",
-                        "COMPLETED"
-                    ]
-    
+                    room_service_statuses = ["DELIVERING", "COMPLETED"]
+                    if order_status not in ("READY", "DELIVERING"):
+                        st.info("Статусът се управлява от Kitchen & Lobby. Изчакайте READY.")
+                        continue
                     with st.form(
                         key=f"room_service_status_form_{order_id}",
                         clear_on_submit=False
