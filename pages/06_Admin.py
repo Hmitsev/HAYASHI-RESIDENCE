@@ -878,6 +878,126 @@ with logout_col:
 # АВТОМАТИЧНО ОБНОВЯВАНЕ НА ADMIN DASHBOARD
 # =========================================================
 
+# =====================================
+# FINANCIAL HISTORY: ROOM SERVICE + SPA
+# =====================================
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+from io import BytesIO
+import pandas as pd
+
+RECEPTION_TZ = ZoneInfo("Europe/Sofia")
+
+def reception_local_time(value):
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=ZoneInfo("UTC"))
+    return value.astimezone(RECEPTION_TZ)
+
+def reception_finance_rows():
+    conn = get_connection()
+    cur = conn.cursor()
+    try:
+        cur.execute("""
+            SELECT 'ROOM SERVICE', o.id, r.room_number, o.created_at,
+                   o.completed_at, o.order_status, o.total_amount,
+                   COALESCE(STRING_AGG(i.item_name || ' x' || i.quantity::text, ', ' ORDER BY i.id), '')
+            FROM room_service_orders o
+            JOIN hotel_rooms r ON r.id=o.room_id
+            LEFT JOIN room_service_order_items i ON i.order_id=o.id
+            GROUP BY o.id,r.room_number,o.created_at,o.completed_at,o.order_status,o.total_amount
+            UNION ALL
+            SELECT 'SPA / FITNESS', s.id, r.room_number, s.created_at,
+                   s.completed_at, s.request_status, s.total_amount, s.service_name
+            FROM spa_requests s
+            JOIN hotel_rooms r ON r.id=s.room_id
+            ORDER BY 4 DESC
+        """)
+        return cur.fetchall()
+    finally:
+        cur.close()
+        conn.close()
+
+def reception_finance_panel():
+    st.subheader('📚 Приключени · история и финансови справки')
+    st.caption('Всички статуси на Room Service и SPA/Фитнес. Архивът няма ограничение от 24 часа.')
+    try:
+        rows = reception_finance_rows()
+    except Exception as error:
+        st.error(f'Финансовата справка не може да се зареди: {error}')
+        return
+    today = datetime.now(RECEPTION_TZ).date()
+    period = st.selectbox('Период', ['Текущ месец','Изминал месец','Последни 7 дни',
+                         'Последни 30 дни','Цялата история','По избор'],key='rec_fin_period')
+    first = today.replace(day=1)
+    if period == 'Текущ месец':
+        begin,end=first,today
+    elif period == 'Изминал месец':
+        last=first-timedelta(days=1)
+        begin,end=last.replace(day=1),last
+    elif period == 'Последни 7 дни':
+        begin,end=today-timedelta(days=6),today
+    elif period == 'Последни 30 дни':
+        begin,end=today-timedelta(days=29),today
+    elif period == 'Цялата история':
+        begin,end=date.min,date.max
+    else:
+        begin=st.date_input('От',first,key='rec_fin_from')
+        end=st.date_input('До',today,key='rec_fin_to')
+    if begin>end:
+        st.warning('Невалиден период.')
+        return
+    a,b,c=st.columns([2,2,3])
+    departments=a.multiselect('Подразделение',['ROOM SERVICE','SPA / FITNESS'],key='rec_fin_departments')
+    statuses=sorted({str(r[5]) for r in rows})
+    chosen_status=b.multiselect('Статус',statuses,key='rec_fin_statuses')
+    query=c.text_input('🔎 Стая, номер или услуга',key='rec_fin_search').strip().casefold()
+    filtered=[]
+    for r in rows:
+        created=reception_local_time(r[3])
+        if not created or not begin<=created.date()<=end:continue
+        if departments and r[0] not in departments:continue
+        if chosen_status and r[5] not in chosen_status:continue
+        if query and query not in f'{r[0]} {r[1]} {r[2]} {r[7]}'.casefold():continue
+        filtered.append(r)
+    amount=sum(float(r[6] or 0) for r in filtered)
+    done=sum(float(r[6] or 0) for r in filtered if r[5]=='COMPLETED')
+    k1,k2,k3=st.columns(3)
+    k1.metric('Записи',len(filtered))
+    k2.metric('Субтотал · всички статуси',f'€ {amount:,.2f}')
+    k3.metric('Приключен оборот',f'€ {done:,.2f}')
+    st.caption('Приключен оборот = стойност на COMPLETED услуги, не доказателство за платена сметка.')
+    records=[]
+    for r in filtered:
+        dt=reception_local_time(r[3]);finished=reception_local_time(r[4])
+        records.append({'Подразделение':r[0],'№':r[1],'Стая':str(r[2]),
+                        'Създадена':dt.strftime('%d.%m.%Y %H:%M') if dt else '',
+                        'Приключена':finished.strftime('%d.%m.%Y %H:%M') if finished else '',
+                        'Статус':r[5],'Артикули / процедура':r[7],
+                        'Сума EUR':float(r[6] or 0)})
+    frame=pd.DataFrame(records,columns=['Подразделение','№','Стая','Създадена',
+                  'Приключена','Статус','Артикули / процедура','Сума EUR'])
+    st.dataframe(frame,hide_index=True,use_container_width=True)
+    if records:
+        export=frame.copy()
+        export.loc[len(export)]={'Подразделение':'СУБТОТАЛ', 'Сума EUR':amount}
+        output=BytesIO()
+        try:
+            with pd.ExcelWriter(output,engine='openpyxl') as writer:
+                export.to_excel(writer,index=False,sheet_name='Финансова справка')
+                sheet=writer.sheets['Финансова справка']
+                sheet.freeze_panes='A2';sheet.auto_filter.ref=sheet.dimensions
+                for column in sheet.columns:
+                    sheet.column_dimensions[column[0].column_letter].width=min(48,max(14,max(len(str(cell.value or '')) for cell in column)+2))
+            st.download_button('📥 Изтегли филтрираната справка в Excel',output.getvalue(),
+                file_name='Reception_Room_Service_SPA.xlsx',
+                mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                type='primary',use_container_width=True)
+        except ImportError:
+            st.error('Добави openpyxl в requirements.txt за Excel експорт.')
+
+
 @st.fragment(run_every="120s")
 def admin_live_dashboard():
 
@@ -965,12 +1085,14 @@ def admin_live_dashboard():
     STATISTICS_VIEW = "📊 Статистика"
     STAFF_VIEW = "👥 Служители"
     ROOMS_VIEW = "🏨 Стаи"
+    FINANCE_VIEW = "💶 Финанси"
     
     admin_views = [
         OVERVIEW_VIEW,
         STATISTICS_VIEW,
         STAFF_VIEW,
-        ROOMS_VIEW
+        ROOMS_VIEW,
+        FINANCE_VIEW
     ]
     
     if "admin_view" not in st.session_state:
@@ -991,6 +1113,10 @@ def admin_live_dashboard():
     st.divider()
     
     
+    if admin_view == FINANCE_VIEW:
+        reception_finance_panel()
+        return
+
     # =========================================================
     # ОПЕРАТИВЕН ЦЕНТЪР
     # =========================================================
