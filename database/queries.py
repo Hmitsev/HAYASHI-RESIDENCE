@@ -314,7 +314,7 @@ def create_room_service_order(room_number, cart):
             """
             SELECT id
             FROM hotel_rooms
-            WHERE room_number = %s
+            WHERE room_number = %s::text
               AND is_active = TRUE
             LIMIT 1
             """,
@@ -544,7 +544,7 @@ def create_service_request(
             """
             SELECT id
             FROM hotel_rooms
-            WHERE room_number = %s
+            WHERE room_number = %s::text
             LIMIT 1
             """,
             (
