@@ -1,786 +1,159 @@
-import streamlit as st
-
-from database.db import get_connection
+"""Dedicated Spa & Fitness operations; replaces the unused Lobby Bar client page."""
+from datetime import datetime, timedelta, date, time
+from zoneinfo import ZoneInfo
+from html import escape
 from pathlib import Path
 import base64
-
-
-# =========================================================
-# НАСТРОЙКИ НА СТРАНИЦАТА
-# =========================================================
-st.set_page_config(
-    page_title="Lobby Bar",
-    page_icon="🍸",
-    layout="wide",
-    initial_sidebar_state="collapsed"
-)
-# =========================================================
-# БАНЕР И ВИЗУАЛЕН СТИЛ
-# =========================================================
-BANNER_FILE = (
-    Path("assets")
-    / "Screenshot 2026-09-09 025734.png"
-)
-
-
-@st.cache_data
-def get_base64_image(file_path):
-    with open(
-        file_path,
-        "rb"
-    ) as image_file:
-        return base64.b64encode(
-            image_file.read()
-        ).decode()
-
-
-background_css = """
-    background:
-        radial-gradient(
-            circle at top,
-            rgba(28, 23, 15, 0.97) 0%,
-            rgba(7, 10, 15, 0.99) 48%,
-            rgba(3, 5, 8, 1) 100%
-        );
-"""
-
-
-if BANNER_FILE.exists():
-    banner_base64 = get_base64_image(
-        BANNER_FILE
-    )
-
-    background_css = f"""
-        background-image:
-            linear-gradient(
-                rgba(3, 5, 8, 0.82),
-                rgba(3, 5, 8, 0.94)
-            ),
-            url(
-                "data:image/png;base64,{banner_base64}"
-            );
-        background-size: cover;
-        background-position: center;
-        background-repeat: no-repeat;
-        background-attachment: fixed;
-    """
-
-
-page_style = f"""
-<style>
-.stApp {{
-    {background_css}
-    background-color: #080B12;
-    color: #F5E6C8;
-}}
-
-[data-testid="stSidebar"],
-[data-testid="collapsedControl"],
-[data-testid="stHeader"],
-[data-testid="stToolbar"],
-[data-testid="stDecoration"],
-[data-testid="stStatusWidget"],
-[data-testid="stSpinner"] {{
-    display: none !important;
-}}
-
-footer {{
-    visibility: hidden;
-}}
-
-.block-container {{
-    max-width: 1050px;
-    padding-top: 1rem;
-    padding-bottom: 3rem;
-}}
-
-h1,
-h2,
-h3,
-h4,
-p,
-label,
-span {{
-    color: #F5E6C8;
-}}
-
-[data-testid="stVerticalBlockBorderWrapper"] {{
-    background: rgba(8, 12, 18, 0.88);
-    border: 1px solid rgba(212, 175, 55, 0.38);
-    border-radius: 16px;
-    box-shadow:
-        0 14px 35px rgba(0, 0, 0, 0.28);
-}}
-
-[data-testid="stMetric"] {{
-    background: rgba(8, 12, 18, 0.88);
-    border: 1px solid rgba(212, 175, 55, 0.38);
-    border-radius: 15px;
-    padding: 16px;
-}}
-
-[data-testid="stAlert"] {{
-    background: rgba(8, 12, 18, 0.90);
-    border: 1px solid rgba(212, 175, 55, 0.32);
-    border-radius: 14px;
-}}
-
-div[data-testid="stButton"] button,
-div[data-testid="stFormSubmitButton"] button {{
-    min-height: 43px !important;
-    border-radius: 11px !important;
-    font-weight: 800 !important;
-}}
-
-div[data-testid="stButton"] button[kind="primary"],
-div[data-testid="stFormSubmitButton"] button[kind="primary"] {{
-    background:
-        linear-gradient(
-            135deg,
-            #B98528 0%,
-            #D4AF37 48%,
-            #F5D77B 100%
-        ) !important;
-    border: 1px solid #F5D77B !important;
-    color: #101010 !important;
-}}
-
-div[data-testid="stButton"] button[kind="primary"] p,
-div[data-testid="stFormSubmitButton"] button[kind="primary"] p {{
-    color: #101010 !important;
-}}
-
-@media only screen and (max-width: 768px) {{
-    .block-container {{
-        padding-top: 0.5rem;
-        padding-left: 0.7rem;
-        padding-right: 0.7rem;
-    }}
-
-    div[data-testid="stButton"] button,
-    div[data-testid="stFormSubmitButton"] button {{
-        min-height: 40px !important;
-        font-size: 12px !important;
-    }}
-}}
-</style>
-"""
-
-
-st.markdown(
-    page_style,
-    unsafe_allow_html=True
-)
-
-# =========================================================
-# ДЕМО МЕНЮ
-# =========================================================
-LOBBY_MENU = [
-    {
-        "name": "Минерална вода",
-        "description": "330 мл",
-        "price": 3.50,
-        "category": "Безалкохолни",
-        "department": "BAR"
-    },
-    {
-        "name": "Coca-Cola",
-        "description": "330 мл",
-        "price": 4.50,
-        "category": "Безалкохолни",
-        "department": "BAR"
-    },
-    {
-        "name": "Портокалов сок",
-        "description": "250 мл",
-        "price": 5.00,
-        "category": "Безалкохолни",
-        "department": "BAR"
-    },
-    {
-        "name": "Еспресо",
-        "description": "Класическо еспресо",
-        "price": 3.50,
-        "category": "Топли напитки",
-        "department": "BAR"
-    },
-    {
-        "name": "Капучино",
-        "description": "Еспресо с млечна пяна",
-        "price": 5.50,
-        "category": "Топли напитки",
-        "department": "BAR"
-    },
-    {
-        "name": "Лате",
-        "description": "Кафе с мляко",
-        "price": 6.00,
-        "category": "Топли напитки",
-        "department": "BAR"
-    },
-    {
-        "name": "Бира",
-        "description": "330 мл",
-        "price": 6.50,
-        "category": "Алкохолни",
-        "department": "BAR"
-    },
-    {
-        "name": "Чаша бяло вино",
-        "description": "150 мл",
-        "price": 8.50,
-        "category": "Алкохолни",
-        "department": "BAR"
-    },
-    {
-        "name": "Аперол Шприц",
-        "description": "Класически коктейл",
-        "price": 12.00,
-        "category": "Коктейли",
-        "department": "BAR"
-    },
-    {
-        "name": "Мохито",
-        "description": "Ром, лайм, мента и сода",
-        "price": 13.00,
-        "category": "Коктейли",
-        "department": "BAR"
-    },
-    {
-        "name": "Клуб сандвич",
-        "description": "Сервира се с пържени картофи",
-        "price": 14.50,
-        "category": "Храна",
-        "department": "KITCHEN"
-    },
-    {
-        "name": "Шоколадово суфле",
-        "description": "Топъл шоколадов десерт",
-        "price": 9.00,
-        "category": "Храна",
-        "department": "KITCHEN"
-    }
-]
-
-
-# =========================================================
-# ЗОНА И НОМЕР НА МАСАТА ОТ QR ЛИНКА
-# Пример: ?area=lobby&table=1
-# =========================================================
-raw_area = st.query_params.get(
-    "area",
-    "lobby"
-)
-
-service_area = str(
-    raw_area or "lobby"
-).strip().upper()
-
-
-raw_table_number = st.query_params.get(
-    "table"
-)
-
-if raw_table_number:
-    try:
-        parsed_table_number = int(
-            raw_table_number
-        )
-
-        if 1 <= parsed_table_number <= 999:
-            st.session_state.lobby_table_number = (
-                parsed_table_number
-            )
-
-    except (TypeError, ValueError):
-        pass
-
-
-table_number = st.session_state.get(
-    "lobby_table_number",
-    1
-)
-
-
-# =========================================================
-# SESSION STATE
-# =========================================================
-if "lobby_cart" not in st.session_state:
-    st.session_state.lobby_cart = {}
-
-
-if "lobby_order_success" not in st.session_state:
-    st.session_state.lobby_order_success = None
-
-
-if "lobby_order_error" not in st.session_state:
-    st.session_state.lobby_order_error = None
-
-
-# =========================================================
-# ПОМОЩНИ ФУНКЦИИ
-# =========================================================
-def add_to_cart(
-    item_name,
-    unit_price,
-    department
-):
-    normalized_department = str(
-        department or "BAR"
-    ).strip().upper()
-
-    if normalized_department not in (
-        "BAR",
-        "KITCHEN"
-    ):
-        normalized_department = "BAR"
-
-    if item_name not in st.session_state.lobby_cart:
-        st.session_state.lobby_cart[item_name] = {
-            "quantity": 0,
-            "unit_price": float(unit_price),
-            "department": normalized_department
-        }
-
-    st.session_state.lobby_cart[
-        item_name
-    ]["quantity"] += 1
-
-
-def remove_from_cart(
-    item_name
-):
-    if item_name not in st.session_state.lobby_cart:
-        return
-
-    current_quantity = (
-        st.session_state.lobby_cart[
-            item_name
-        ]["quantity"]
-    )
-
-    if current_quantity <= 1:
-        del st.session_state.lobby_cart[
-            item_name
-        ]
-
-    else:
-        st.session_state.lobby_cart[
-            item_name
-        ]["quantity"] -= 1
-
-
-def get_cart_total():
-    return sum(
-        float(item_data["unit_price"])
-        * int(item_data["quantity"])
-        for item_data
-        in st.session_state.lobby_cart.values()
-    )
-
-
-def create_lobby_order(
-    selected_table_number,
-    selected_service_area,
-    guest_note
-):
-    if not st.session_state.lobby_cart:
-        raise ValueError(
-            "Поръчката е празна."
-        )
-
-    normalized_note = str(
-        guest_note or ""
-    ).strip()
-
-    total_amount = get_cart_total()
-
-    conn = get_connection()
-    cur = conn.cursor()
-
-    try:
-        cur.execute(
-            """
-            INSERT INTO lobby_bar_orders (
-                service_area,
-                table_number,
-                order_status,
-                total_amount,
-                guest_note,
-                created_at,
-                updated_at
-            )
-            VALUES (
-                %s,
-                %s,
-                'NEW',
-                %s,
-                %s,
-                CURRENT_TIMESTAMP,
-                CURRENT_TIMESTAMP
-            )
-            RETURNING id
-            """,
-            (
-                selected_service_area,
-                selected_table_number,
-                total_amount,
-                normalized_note
-            )
-        )
-
-        result = cur.fetchone()
-
-        if result is None:
-            raise ValueError(
-                "Не беше създадена поръчка."
-            )
-
-        order_id = result[0]
-
-        for item_name, item_data in st.session_state.lobby_cart.items():
-
-            cur.execute(
-                """
-                INSERT INTO lobby_bar_order_items (
-                    order_id,
-                    item_name,
-                    quantity,
-                    unit_price,
-                    department,
-                    item_status,
-                    created_at
-                )
-                VALUES (
-                    %s,
-                    %s,
-                    %s,
-                    %s,
-                    %s,
-                    'NEW',
-                    CURRENT_TIMESTAMP
-                )
-                """,
-                (
-                    order_id,
-                    item_name,
-                    int(item_data["quantity"]),
-                    float(item_data["unit_price"]),
-                    str(
-                        item_data.get(
-                            "department",
-                            "BAR"
-                        )
-                    ).strip().upper()
-                )
-            )
-
-        conn.commit()
-
-        return order_id
-
-    except Exception:
-        conn.rollback()
-        raise
-
-    finally:
-        cur.close()
-        conn.close()
-
-
-# =========================================================
-# СЪОБЩЕНИЯ СЛЕД ИЗПРАЩАНЕ
-# =========================================================
-if st.session_state.lobby_order_success:
-
-    success_data = (
-        st.session_state.lobby_order_success
-    )
-
-    st.success(
-        "Поръчката е изпратена успешно."
-    )
-
-    st.info(
-        "Номер на поръчката: "
-        f"#{success_data['order_id']}"
-    )
-
-    st.info(
-        "🍽️ Lobby Bar, "
-        f"маса №{success_data['table_number']}"
-    )
-
-    st.session_state.lobby_order_success = None
-
-
-if st.session_state.lobby_order_error:
-
-    st.error(
-        st.session_state.lobby_order_error
-    )
-
-    st.session_state.lobby_order_error = None
-
-
-# =========================================================
-# ЗАГЛАВИЕ
-# =========================================================
-st.markdown(
-    """
-    <div style="
-        text-align:center;
-        color:#D4AF37;
-        font-size:36px;
-        font-weight:900;
-        letter-spacing:1px;
-        margin-bottom:4px;
-    ">
-        🍸 LOBBY BAR
-    </div>
-    """,
-    unsafe_allow_html=True
-)
-
-st.markdown(
-    f"""
-    <div style="
-        text-align:center;
-        color:#F5E6C8;
-        font-size:20px;
-        font-weight:800;
-        margin-bottom:20px;
-    ">
-        🍽️ Маса №{table_number}
-    </div>
-    """,
-    unsafe_allow_html=True
-)
-
-st.caption(
-    "Изберете желаните артикули и изпратете поръчката."
-)
-
-
-# =========================================================
-# ПРОВЕРКА НА QR ПАРАМЕТРИТЕ
-# =========================================================
-if service_area != "LOBBY":
-
-    st.warning(
-        "Тази страница е предназначена за Lobby Bar."
-    )
-
-
-# =========================================================
-# КАТЕГОРИИ
-# =========================================================
-menu_categories = []
-
-for menu_item in LOBBY_MENU:
-    category = menu_item["category"]
-
-    if category not in menu_categories:
-        menu_categories.append(
-            category
-        )
-
-
-selected_category = st.radio(
-    "Категория",
-    menu_categories,
-    horizontal=True,
-    label_visibility="collapsed",
-    key="lobby_menu_category"
-)
-
-st.divider()
-
-
-# =========================================================
-# ФИЛТРИРАНО МЕНЮ
-# =========================================================
-filtered_menu = [
-    menu_item
-    for menu_item in LOBBY_MENU
-    if menu_item["category"]
-    == selected_category
-]
-
-
-for menu_item in filtered_menu:
-
-    with st.container(
-        border=True
-    ):
-        item_col, price_col, action_col = (
-            st.columns(
-                [5, 2, 2],
-                vertical_alignment="center"
-            )
-        )
-
-        with item_col:
-            st.subheader(
-                menu_item["name"]
-            )
-
-            st.caption(
-                menu_item["description"]
-            )
-
-        with price_col:
-            st.write(
-                f"**€ {menu_item['price']:.2f}**"
-            )
-
-        with action_col:
-            if st.button(
-                "➕ Добави",
-                key=(
-                    "lobby_add_"
-                    f"{menu_item['name']}"
-                ),
-                type="primary",
-                use_container_width=True
-            ):
-                add_to_cart(
-                    item_name=menu_item["name"],
-                    unit_price=menu_item["price"],
-                    department=menu_item["department"]
-                )
-
-                st.rerun()
-
-
-# =========================================================
-# КОЛИЧКА
-# =========================================================
-st.divider()
-
-st.subheader(
-    "🧾 Вашата поръчка"
-)
-
-if not st.session_state.lobby_cart:
-
-    st.info(
-        "Все още няма избрани артикули."
-    )
-
-else:
-
-    for item_name, item_data in st.session_state.lobby_cart.items():
-
-        cart_col1, cart_col2, cart_col3 = st.columns(
-            [5, 2, 2],
-            vertical_alignment="center"
-        )
-
-        with cart_col1:
-            st.write(
-                f"**{item_name}**"
-            )
-
-            st.caption(
-                f"Количество: {item_data['quantity']}"
-            )
-
-        with cart_col2:
-
-            item_total = (
-                float(item_data["unit_price"])
-                * int(item_data["quantity"])
-            )
-
-            st.write(
-                f"€ {item_total:.2f}"
-            )
-
-        with cart_col3:
-
-            if st.button(
-                "➖ Премахни",
-                key=f"lobby_remove_{item_name}",
-                use_container_width=True
-            ):
-                remove_from_cart(
-                    item_name
-                )
-
-                st.rerun()
-
-    st.divider()
-
-    lobby_total = get_cart_total()
-
-    st.metric(
-        "Общо",
-        f"€ {lobby_total:.2f}"
-    )
-
-
-    guest_note = st.text_area(
-        "Коментар към поръчката",
-        placeholder=(
-            "Например: Без лед, "
-            "допълнителен лимон..."
-        ),
-        key="lobby_guest_note"
-    )
-
-    order_col1, order_col2 = st.columns(
-        2
-    )
-
-    with order_col1:
-        if st.button(
-            "🗑️ Изчисти поръчката",
-            key="clear_lobby_cart",
-            use_container_width=True
-        ):
-            st.session_state.lobby_cart = {}
+import streamlit as st
+import os
+from database.db import get_connection
+
+st.set_page_config(page_title='Спа и Фитнес',page_icon='💆',layout='wide',initial_sidebar_state='collapsed')
+st.markdown('''<style>
+.stApp{background:radial-gradient(circle at top,#302517,#101724 60%,#070b11);color:#f4e7cb}
+h1,h2,h3{color:#f5d37b!important}
+[data-testid="stVerticalBlockBorderWrapper"],[data-testid="stMetric"]{background:rgba(13,21,33,.85);border:1px solid #8b703e;border-radius:14px;padding:10px}
+@keyframes spaBell{0%,100%{transform:rotate(0)}20%{transform:rotate(18deg)}40%{transform:rotate(-16deg)}60%{transform:rotate(10deg)}}
+.spa-bell{font-size:44px;display:inline-block;animation:spaBell .85s infinite}
+</style>''',unsafe_allow_html=True)
+
+# Independent staff access; change to environment secret before public production use.
+SPA_PASSWORD=os.environ.get('SPA_STAFF_PASSWORD','spa2026')
+if not st.session_state.get('spa_staff_auth',False):
+    st.title('💆 Спа и Фитнес · Вход')
+    pwd=st.text_input('Парола',type='password')
+    if st.button('Вход',type='primary'):
+        if pwd == SPA_PASSWORD:
+            st.session_state.spa_staff_auth=True
             st.rerun()
+        else:
+            st.error('Невалидна парола.')
+    st.stop()
 
-    with order_col2:
-        if st.button(
-            "✅ Изпрати поръчката",
-            key="send_lobby_order",
-            type="primary",
-            use_container_width=True
-        ):
-            try:
-                new_order_id = create_lobby_order(
-                    selected_table_number=table_number,
-                    selected_service_area=service_area,
-                    guest_note=guest_note
-                )
+TZ=ZoneInfo('Europe/Sofia')
+def fmt(dt):
+    if dt is None:return '—'
+    if dt.tzinfo is not None:dt=dt.astimezone(TZ)
+    return dt.strftime('%d.%m.%Y %H:%M')
 
-                st.session_state.lobby_cart = {}
+def read_requests():
+    conn=get_connection();cur=conn.cursor()
+    try:
+        cur.execute('''SELECT s.id, s.room_id, r.room_number, s.service_name,
+          s.guest_message, s.request_status, s.created_at, s.reservation_date,
+          s.reservation_time, s.duration_minutes, s.total_amount, s.completed_at
+          FROM spa_requests s JOIN hotel_rooms r ON r.id=s.room_id
+          ORDER BY s.created_at DESC,s.id DESC''')
+        return [dict(zip(('id','room_id','room','service','message','status','created',
+              'date','time','duration','amount','completed'),row)) for row in cur.fetchall()]
+    finally:cur.close();conn.close()
 
-                st.session_state.lobby_order_success = {
-                    "order_id": new_order_id,
-                    "table_number": table_number
-                }
+def save_request(req, status, when_date, when_time, duration, amount):
+    allowed=('NEW','CONTACTED','CONFIRMED','COMPLETED','CANCELLED')
+    if status not in allowed:raise ValueError('Невалиден статус')
+    if status in ('CONFIRMED','COMPLETED') and amount<=0:
+        raise ValueError('Въведете положителна цена за потвърждение/приключване.')
+    conn=get_connection();cur=conn.cursor()
+    try:
+        cur.execute('SELECT request_status FROM spa_requests WHERE id=%s FOR UPDATE',(req['id'],))
+        row=cur.fetchone()
+        if not row:raise ValueError('Заявката не съществува.')
+        if row[0] in ('COMPLETED','CANCELLED'):
+            raise ValueError('Приключена или отказана заявка не може да се редактира.')
+        if status=='CONFIRMED':
+            cur.execute('''SELECT id FROM spa_requests WHERE reservation_date=%s
+                AND reservation_time=%s AND request_status='CONFIRMED' AND id<>%s LIMIT 1''',
+                (when_date,when_time,req['id']))
+            if cur.fetchone():raise ValueError('Избраният час вече е резервиран.')
+        cur.execute('''UPDATE spa_requests SET request_status=%s, reservation_date=%s,
+           reservation_time=%s,duration_minutes=%s,total_amount=%s,
+           completed_at=CASE WHEN %s='COMPLETED' THEN CURRENT_TIMESTAMP ELSE NULL END,
+           updated_at=CURRENT_TIMESTAMP WHERE id=%s''',
+           (status,when_date,when_time,duration,amount,status,req['id']))
+        if status=='COMPLETED':
+            # The charge is created once, at completion, and never reopens a posted bill.
+            cur.execute('''INSERT INTO room_charges
+              (room_id,source_type,source_id,source_item_id,source_key,description,
+               quantity,unit_price,total_amount,charge_status,created_at,updated_at)
+              VALUES (%s,'SPA',%s,NULL,%s,%s,1,%s,%s,'OPEN',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)
+              ON CONFLICT (source_key) DO UPDATE SET
+                description=EXCLUDED.description,unit_price=EXCLUDED.unit_price,
+                total_amount=EXCLUDED.total_amount,updated_at=CURRENT_TIMESTAMP
+              WHERE room_charges.charge_status='OPEN' ''',
+              (req['room_id'],req['id'],f'SPA:{req["id"]}',req['service'],amount,amount))
+        if status=='CANCELLED':
+            cur.execute('''UPDATE room_charges SET charge_status='CANCELLED',updated_at=now()
+                WHERE source_key=%s AND charge_status='OPEN' ''',(f'SPA:{req["id"]}',))
+        conn.commit()
+    except Exception:
+        conn.rollback();raise
+    finally:cur.close();conn.close()
 
 
-                st.rerun()
+def request_card(r, editable=False):
+    with st.container(border=True):
+        a,b=st.columns([4,2]);a.subheader(f'🛎️ Стая {r["room"]} · #{r["id"]}')
+        a.write(f'**{r["service"]}**');a.caption(f'Създадена: {fmt(r["created"])}')
+        b.write(f'**Статус:** {r["status"]}');b.metric('Цена',f'€ {float(r["amount"] or 0):.2f}')
+        if r['message']:st.info(r['message'])
+        st.caption(f'Резервация: {r["date"] or "—"} {r["time"] or ""} · {r["duration"] or 60} мин.')
+        if editable:
+            with st.form(f'spa_manage_{r["id"]}'):
+                statuses=['NEW','CONTACTED','CONFIRMED','COMPLETED','CANCELLED']
+                status=st.selectbox('Статус',statuses,index=statuses.index(r['status']) if r['status'] in statuses else 0)
+                c1,c2,c3=st.columns(3)
+                dt=c1.date_input('Дата',value=r['date'] or date.today())
+                options=[time(h,0) for h in range(9,20)]
+                tm=c2.selectbox('Час',options,index=options.index(r['time']) if r['time'] in options else 0,format_func=lambda v:v.strftime('%H:%M'))
+                duration=c3.selectbox('Продължителност', [30,60,90,120],index=[30,60,90,120].index(r['duration']) if r['duration'] in (30,60,90,120) else 1)
+                amount=st.number_input('Цена €',min_value=0.0,value=float(r['amount'] or 0),step=1.0,format='%.2f')
+                if st.form_submit_button('💾 Запази заявката',type='primary'):
+                    try:
+                        save_request(r,status,dt,tm,duration,amount)
+                        st.success('Статусът е записан. При COMPLETED сумата влиза в сметките по стаи.')
+                        st.rerun()
+                    except Exception as e:st.error(str(e))
 
-            except Exception as error:
-                st.session_state.lobby_order_error = (
-                    "Поръчката не беше изпратена."
-                    "\n\n"
-                    f"Причина: {error}"
-                )
-
-                st.rerun()
-
-
-# =========================================================
-# БРАНДИРАНЕ
-# =========================================================
-st.divider()
-
-st.caption(
-    "Powered by HMITSEVAPPS"
-)
+header,exit_col=st.columns([6,1]);header.title('💆 Спа и Фитнес')
+if exit_col.button('🚪 Изход'):
+    st.session_state.spa_staff_auth=False;st.rerun()
+try:rows=read_requests()
+except Exception as e:
+    st.error(f'Грешка при зареждане от Neon: {e}');st.stop()
+active=[r for r in rows if r['status'] not in ('COMPLETED','CANCELLED')]
+completed=[r for r in rows if r['status']=='COMPLETED']
+new_count=sum(r['status']=='NEW' for r in active)
+a,b,c=st.columns(3);a.metric('Активни заявки',len(active));b.metric('Приключени',len(completed));c.metric('Сума приключени',f'€ {sum(float(r["amount"] or 0) for r in completed):.2f}')
+if new_count:st.markdown(f'<span class="spa-bell">🔔</span> **{new_count} нови заявки**',unsafe_allow_html=True)
+view=st.radio('Раздел',['📋 Активни заявки','📅 SPA календар','🧾 Сметки по стаи','✅ Приключени · архив'],horizontal=True)
+if view=='📋 Активни заявки':
+    if not active:st.info('Няма активни заявки.')
+    for r in active:request_card(r,editable=True)
+elif view=='📅 SPA календар':
+    chosen=st.date_input('Дата',date.today())
+    booked=[r for r in active if r['date']==chosen and r['status']=='CONFIRMED']
+    if not booked:st.success('Няма потвърдени резервации за датата.')
+    for r in sorted(booked,key=lambda x:x['time'] or time.min):request_card(r)
+elif view=='🧾 Сметки по стаи':
+    st.caption('Визуализация на SPA/Фитнес заявки и начисления. Потвърждаването на хотелската сметка остава в Reception.')
+    conn=get_connection();cur=conn.cursor()
+    try:
+        cur.execute('''SELECT r.room_number,c.source_id,c.description,c.total_amount,c.charge_status,c.created_at
+          FROM room_charges c JOIN hotel_rooms r ON r.id=c.room_id
+          WHERE c.source_type='SPA' ORDER BY r.room_number,c.created_at DESC''')
+        charges=cur.fetchall()
+    finally:cur.close();conn.close()
+    by_room={}
+    for row in charges:by_room.setdefault(str(row[0]),[]).append(row)
+    if not by_room:st.info('Няма начислени SPA услуги.')
+    for room,group in by_room.items():
+        with st.expander(f'🏨 Стая {room} · € {sum(float(x[3] or 0) for x in group):.2f}',expanded=True):
+            for row in group:st.write(f'#{row[1]} · {row[2]} · € {float(row[3] or 0):.2f} · {row[4]} · {fmt(row[5])}')
+else:
+    search=st.text_input('🔎 Търси стая, заявка или процедура').casefold().strip()
+    archived=[r for r in rows if r['status'] in ('COMPLETED','CANCELLED') and
+              (not search or search in f'{r["room"]} {r["id"]} {r["service"]}'.casefold())]
+    st.metric('Архивирани заявки',len(archived))
+    if not archived:st.info('Няма съвпадения.')
+    for r in archived:request_card(r)
+st.caption('Powered by HMITSEVAPPS')
