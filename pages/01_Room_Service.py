@@ -221,6 +221,20 @@ except Exception as error:
 if room_service_gift:
     st.success('🎁 Room Service комплимент. За плащане: €0.00. Стандартните цени се запазват за отчетите.')
 
+# Breakfast and dinner entitlements are separate from the full-stay Room Service gift.
+try:
+    from hotel_extras import included_days
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    _today=datetime.now(ZoneInfo('Europe/Sofia')).date()
+    _breakfast_gift=bool(current_stay_id and _today in included_days(current_stay_id,'BREAKFAST'))
+    _dinner_gift=bool(current_stay_id and _today in included_days(current_stay_id,'DINNER'))
+except Exception:
+    _breakfast_gift=_dinner_gift=False
+
+def is_gift_item(item_id):
+    return room_service_gift or (int(item_id)==1 and _breakfast_gift) or (int(item_id)==2 and _dinner_gift)
+
 # =====================================
 # КАРТА С НОМЕРА НА СТАЯТА
 # =====================================
@@ -630,7 +644,7 @@ else:
                     font-size:18px;
                     padding-left:15px;
                 ">
-                    {"🎁 КОМПЛИМЕНТ" if room_service_gift else f"€ {price:.2f}"}
+                    {"🎁 КОМПЛИМЕНТ" if is_gift_item(item_id) else f"€ {price:.2f}"}
                 </div>
                 """,
                 unsafe_allow_html=True
@@ -843,13 +857,13 @@ else:
 
         with c5:
             st.write(
-                "🎁 Комплимент" if room_service_gift else f"€ {row_total:.2f}"
+                "🎁 Комплимент" if is_gift_item(data["id"]) else f"€ {row_total:.2f}"
             )
 
         total += row_total
 
     st.success(
-        "🎁 За плащане: €0.00" if room_service_gift else f"{t['total']}: € {total:.2f}"
+        f"За плащане: € {sum(v['qty']*v['price'] for v in grouped.values() if not is_gift_item(v['id'])):.2f}"
     )
 
     # =====================================
