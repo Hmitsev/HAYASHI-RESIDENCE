@@ -190,7 +190,7 @@ def live_overview():
         order_card(order)
 
 
-view = st.radio('Раздел', ['📡 Жив статус','🧾 Сметки по стаи · 24 часа','📚 Постоянен архив и оборот'],horizontal=True)
+view = st.radio('Раздел', ['📡 моментен статус','🧾 Сметки по стаи · 24 часа','📚 Постоянен архив и оборот'],horizontal=True)
 if view == '📡 Жив статус':
     live_overview()
 else:
