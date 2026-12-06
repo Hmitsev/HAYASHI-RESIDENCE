@@ -1,7 +1,9 @@
 import streamlit as st
 import base64
 from pathlib import Path
+from datetime import date
 from database.db import get_connection
+from spa_calendar import services, slots, book_massage, reserve_relax_day
 if "spa_request_success" not in st.session_state:
     st.session_state.spa_request_success = False
 from translations import get_translations    
@@ -222,29 +224,69 @@ if st.session_state.fitness_request_success is not None:
 spa_col, fitness_col = st.columns(2, gap="medium")
 with spa_col:
     with st.container(border=True):
-        st.subheader(f"🧘 {SPA_SERVICE_NAME} • {SPA_SERVICE_PRICE:.2f} {SPA_CURRENCY}")
-        st.write(t["relaxing_massage_description"])
-        st.info(t["room_charge_information"])
-        with st.popover(t["information_booking"], use_container_width=True):
-            st.markdown(f"### {t['reservation']}")
-            st.write(f"**{SPA_SERVICE_NAME} · {SPA_SERVICE_PRICE:.2f} {SPA_CURRENCY}**")
-            st.write(t["spa_instruction"])
-            st.caption(t["reception_contact"])
-            reservation_text = st.text_area(
-                t["your_message"], placeholder=t["spa_placeholder"],
-                key="massage_request_text", height=130)
-            if st.button(t["send_request"], key="massage_request", type="primary", use_container_width=True):
-                if not reservation_text.strip():
-                    st.warning(t["empty_message"])
-                else:
-                    try:
-                        create_spa_request(room_number, f"{SPA_SERVICE_NAME} - {SPA_SERVICE_PRICE:.2f} {SPA_CURRENCY}", reservation_text)
-                        st.session_state.spa_success_service_name = SPA_SERVICE_NAME
-                        st.session_state.spa_success_service_price = SPA_SERVICE_PRICE
-                        st.session_state.spa_request_success = True
-                        st.rerun()
-                    except Exception as error:
-                        st.error(f"{t['request_error']}: {error}")
+        st.subheader('💆 SPA · Масажи и релакс зона')
+        tab_massage, tab_relax = st.tabs(['💆 Масаж','🧘 Релакс зона'])
+        with tab_massage:
+            try:
+                catalog=services()
+            except Exception as error:
+                st.error(f'Каталогът не може да се зареди: {error}')
+                catalog=[]
+            if not catalog:
+                st.info('Каталогът очаква проверените масажи, продължителности и цени от SHIMA Wellness. Засега не се приемат резервации за масаж.')
+            else:
+                categories=['Тяло','Лице','Премиум ритуали']
+                categories += sorted({row[4] for row in catalog if row[4] not in categories})
+                category=st.radio('Категория',categories,horizontal=True,key='spa_category')
+                selected_catalog=[row for row in catalog if row[4]==category]
+                if not selected_catalog:
+                    st.info('Няма процедури в тази категория.')
+                    st.stop()
+                selected_id=st.selectbox('Избери масаж',[row[0] for row in selected_catalog],
+                    format_func=lambda i:next(f'{name} · {mins} мин · €{float(price):.2f}' for sid,name,mins,price in catalog if sid==i))
+                chosen=next(row for row in catalog if row[0]==selected_id)
+                if chosen[5]:
+                    with st.expander('ℹ️ Описание на процедурата'):
+                        st.write(chosen[5])
+                visit_date=st.date_input('Ден за масаж',min_value=date.today(),key='spa_massage_date')
+                try:
+                    availability=slots(visit_date,chosen[2])
+                except Exception as error:
+                    st.error(f'Заетостта не може да се зареди: {error}')
+                    availability=[]
+                st.caption('🟢 Свободен · 🔴 Зает. Резервациите се проверяват отново при запис.')
+                selected_time=None
+                for index in range(0,len(availability),4):
+                    cols=st.columns(4)
+                    for col,(begin,finish,free) in zip(cols,availability[index:index+4]):
+                        if free:
+                            if col.button('🟢 '+begin.strftime('%H:%M'),key=f'spa_slot_{visit_date}_{begin}'):
+                                st.session_state.selected_spa_time=begin
+                                st.session_state.selected_spa_day=visit_date
+                                st.session_state.selected_spa_service=selected_id
+                        else:
+                            col.button('🔴 '+begin.strftime('%H:%M'),disabled=True,key=f'busy_spa_{visit_date}_{begin}')
+                if (st.session_state.get('selected_spa_day')==visit_date and
+                    st.session_state.get('selected_spa_service')==selected_id):
+                    selected_time=st.session_state.get('selected_spa_time')
+                if selected_time:
+                    st.success(f'Избран час: {visit_date:%d.%m.%Y} · {selected_time:%H:%M}')
+                    message=st.text_area('Коментар (незадължителен)',key='spa_booking_note')
+                    if st.button('✅ Изпрати резервация за масаж',type='primary',key='spa_book_confirm'):
+                        try:
+                            booking=book_massage(room_number,selected_id,visit_date,selected_time,message)
+                            st.session_state.pop('selected_spa_time',None)
+                            st.success(f'Заявка №{booking} е записана. Очаква потвърждение от SPA.')
+                        except Exception as error:
+                            st.error(f'Часът не е записан: {error}. Обнови свободните часове.')
+        with tab_relax:
+            st.write('Достъпът до релакс зоната се резервира само по ден, без конкретен час.')
+            relax_date=st.date_input('Ден за релакс зона',min_value=date.today(),key='relax_day')
+            if st.button('✅ Заяви релакс зона',key='reserve_relax'):
+                try:
+                    reserve_relax_day(room_number,relax_date)
+                    st.success(f'Записан ден: {relax_date:%d.%m.%Y}.')
+                except Exception as error:st.error(str(error))
 with fitness_col:
     with st.container(border=True):
         st.subheader("🏋️ Фитнес" if st.session_state.lang == "bg" else "🏋️ Fitness")
