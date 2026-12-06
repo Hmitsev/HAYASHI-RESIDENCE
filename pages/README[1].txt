@@ -1,24 +1,29 @@
-HAYASHI SPA CALENDAR - initial build
+HAYASHI RESIDENCE - targeted UI and minibar update
 
-IMPORTANT: The supplied app (24).py is a Self-Service Garage application, not the hotel app. It was used as a conceptual reference only. Do NOT replace your hotel app.py with it.
+BEFORE GITHUB:
+1. Back up the separate Hayashi Neon database.
+2. Run HAYASHI_minibar_restock.sql in its Neon SQL Editor. It creates the
+   minibar_restock_tasks table and an index. Do not rerun earlier schema scripts.
+3. Confirm hotel_stays, minibar_inventory, stay_compliments and
+   stay_room_service_policy already exist from the previous guest-stays setup.
+4. Replace ONLY these files in GitHub pages/:
+   02_SPA.py, 04_Reception1.py, 01_Room_Service.py, 06_Admin.py
+5. Commit and wait for Render deployment. Test with room 101 first.
 
-1. Back up the HAYASHI Neon database.
-2. Execute HAYASHI_spa_calendar.sql in the Hayashi Neon SQL Editor.
-3. Add spa_calendar.py to the GitHub repository ROOT next to hotel app.py.
-4. Replace pages/02_SPA.py with the version in this package.
-5. Do not modify other pages until the first test is complete.
+Changes:
+- SPA client fitness: one date picker, no hour or free-text request; only
+  included complimentary dates can be booked.
+- Reception: SPA navigation button hidden; minibar stock editor behind checkbox.
+- Room Service: minibar inventory expander and complimentary price display.
+- Admin: minibar tasks and financial minibar entries.
+- Restocking is a two-step safety flow: Assign to staff creates task;
+  Confirm actual restock increases inventory. This prevents false stock counts.
 
-Massage:
-- Catalog comes from spa_service_catalog, NOT guessed or fabricated prices.
-- The external SHIMA booking site did not expose a verifiable list in this session.
-- You must populate the catalog with verified massage names, durations and prices.
-- Calendar defaults to 09:00-19:00, starts every 30 minutes; one treatment resource.
-- Concurrent overlapping bookings are blocked at database level.
-- New bookings also insert a spa_requests row for existing Reception and SPA views.
-- Existing staff status changes do NOT yet synchronize spa_appointments.status.
-
-Relax:
-- Date-only booking, no time. Stored in relax_day_reservations.
-- Existing Reception/SPA panels do NOT yet display relax_day_reservations.
-
-Not tested against live Neon or Render. Verify before real guest bookings.
+Important:
+- This package has passed Python syntax checks but not live Neon/Render tests.
+- SPA paid massage booking remains unchanged; SPA complimentary billing rules
+  still need confirmation.
+- Room Service complimentary charges rely on the existing Neon order snapshot
+  trigger from HAYASHI_guest_stays.sql. Verify the trigger is installed.
+- This package does not edit Kitchen, main app.py, or staff SPA.
+- Minibar unit prices remain as configured by Reception. Zero is not an assumed price.
