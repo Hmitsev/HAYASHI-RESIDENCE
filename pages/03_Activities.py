@@ -1,4 +1,5 @@
 from pathlib import Path
+import base64
 
 import streamlit as st
 
@@ -285,13 +286,14 @@ for banner_name in ACTIVITIES_BANNER_CANDIDATES:
         break
 
 if activities_banner_path:
-    st.image(
-        str(activities_banner_path),
-        use_container_width=True
-    )
-
-
-
+    activities_encoded = base64.b64encode(activities_banner_path.read_bytes()).decode('ascii')
+    image_type = 'image/jpeg' if activities_banner_path.suffix.lower() in ('.jpg','.jpeg') else 'image/png'
+    st.markdown(f"""<style>
+    .stApp {{background:linear-gradient(rgba(3,5,9,.56),rgba(3,5,9,.76)),
+      url('data:{image_type};base64,{activities_encoded}') center center / cover fixed no-repeat;
+      background-color:#080b10;color:#F5E6C8;}}
+    @media(max-width:768px) {{.stApp {{background-attachment:scroll;background-size:cover;}}}}
+    </style>""",unsafe_allow_html=True)
 # =====================================
 # СЪОБЩЕНИЕ ЗА УСПЕХ ИЛИ ГРЕШКА
 # =====================================
