@@ -1005,6 +1005,8 @@ def reception_finance_panel():
 
 @st.fragment(run_every="120s")
 def admin_live_dashboard():
+    from hotel_alerts import bell
+    bell('ADMIN')
 
     # =========================================================
     # ЗАРЕЖДАНЕ НА KPI
@@ -1122,6 +1124,44 @@ def admin_live_dashboard():
     
     if admin_view == MINIBAR_VIEW:
         st.subheader('🧺 Мини бар · продукти, цени и стаи')
+        st.markdown('### 🔔 Стаи за дозареждане след освобождаване')
+        turn_conn=get_connection();turn_cur=turn_conn.cursor()
+        try:
+            turn_cur.execute("""SELECT t.stay_id,r.id,r.room_number,p.name,t.product_id,t.missing_qty
+              FROM hotel_minibar_turnover_items t
+              JOIN hotel_stays s ON s.id=t.stay_id
+              JOIN hotel_rooms r ON r.id=s.room_id
+              JOIN hotel_minibar_products p ON p.id=t.product_id
+              WHERE t.replenished=FALSE ORDER BY r.room_number,p.name""")
+            pending=turn_cur.fetchall()
+            if not pending:st.success('Няма чакащи дозареждания.')
+            for stay_id,room_id,room,product,product_id,missing in pending:
+                with st.container(border=True):
+                    st.write(f'🏨 Стая {room} · {product} · липсват {missing} бр.')
+                    a,b=st.columns(2)
+                    if a.button('📤 Предай на служител',key=f'assign_turn_{stay_id}_{product_id}'):
+                        turn_cur.execute("""INSERT INTO hotel_staff_notifications(target_panel,room_id,stay_id,event_key,message)
+                          VALUES('ADMIN',%s,%s,%s,%s) ON CONFLICT(event_key) DO NOTHING""",
+                          (room_id,stay_id,f'RESTOCK_ASSIGNED:{stay_id}:{product_id}',f'Стая {room}: зареди {missing} бр. {product}.'))
+                        turn_conn.commit();st.success('Задачата е отбелязана за служител.')
+                    if b.button('✅ Потвърди реално зареждане',key=f'finish_turn_{stay_id}_{product_id}'):
+                        turn_cur.execute("""SELECT missing_qty FROM hotel_minibar_turnover_items
+                          WHERE stay_id=%s AND product_id=%s AND replenished=FALSE FOR UPDATE""",(stay_id,product_id))
+                        if turn_cur.fetchone():
+                            turn_cur.execute("""UPDATE hotel_minibar_turnover_items SET replenished=TRUE
+                              WHERE stay_id=%s AND product_id=%s""",(stay_id,product_id))
+                            turn_cur.execute("""SELECT COUNT(*) FROM hotel_minibar_turnover_items
+                              WHERE stay_id=%s AND replenished=FALSE""",(stay_id,))
+                            if turn_cur.fetchone()[0]==0:
+                                turn_cur.execute("""UPDATE hotel_room_turnover SET state='READY',updated_at=now()
+                                  WHERE room_id=%s AND state='AWAITING_RESTOCK'""",(room_id,))
+                                turn_cur.execute("""UPDATE hotel_staff_notifications SET resolved_at=now()
+                                  WHERE stay_id=%s AND target_panel='ADMIN' AND resolved_at IS NULL""",(stay_id,))
+                            turn_conn.commit();st.rerun(scope='fragment')
+        except Exception as error:
+            turn_conn.rollback();st.error(f'Дозареждане: {error}')
+        finally:turn_cur.close();turn_conn.close()
+
         conn=get_connection();cur=conn.cursor()
         try:
             cur.execute('SELECT id,name,default_price,default_qty,active FROM hotel_minibar_products ORDER BY name')
