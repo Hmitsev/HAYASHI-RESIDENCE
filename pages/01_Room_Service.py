@@ -211,6 +211,16 @@ room_number = st.session_state.get(
 
 
 
+# Room Service entitlement is stored per active stay, never per room forever.
+try:
+    from guest_stays import entitlements
+    current_stay_id, _, room_service_gift = entitlements(room_number)
+except Exception as error:
+    current_stay_id, room_service_gift = None, False
+    st.warning(f'Не може да се провери пакетът за стаята: {error}')
+if room_service_gift:
+    st.success('🎁 Room Service комплимент. За плащане: €0.00. Стандартните цени се запазват за отчетите.')
+
 # =====================================
 # КАРТА С НОМЕРА НА СТАЯТА
 # =====================================
@@ -620,7 +630,7 @@ else:
                     font-size:18px;
                     padding-left:15px;
                 ">
-                    € {price:.2f}
+                    {"🎁 КОМПЛИМЕНТ" if room_service_gift else f"€ {price:.2f}"}
                 </div>
                 """,
                 unsafe_allow_html=True
@@ -680,6 +690,29 @@ else:
                 )
 
                 st.rerun()
+# =====================================
+# МИНИ БАР · ВИЗУАЛИЗАЦИЯ ПО СТАЯ
+# =====================================
+with st.expander('🧺 Мини бар · наличности в стаята',expanded=False):
+    st.caption('Стандартен пакет: 1 шоколад · 1 бира · 1 пакет бадеми. Използваните количества се отчитат от рецепция.')
+    try:
+        from guest_stays import active_stay
+        from database.db import get_connection
+        stay=active_stay(room_number)
+        if stay:
+            conn=get_connection();cur=conn.cursor()
+            try:
+                cur.execute('''SELECT item_code,initial_qty,consumed_qty FROM minibar_inventory
+                   WHERE stay_id=%s ORDER BY item_code''',(stay[0],))
+                labels={'CHOCOLATE':'🍫 Шоколад','BEER':'🍺 Бира','ALMONDS':'🥜 Бадеми'}
+                rows=cur.fetchall()
+                for code,stock,used in rows:
+                    st.write(f'{labels.get(code,code)} · налични {max(stock-used,0)} бр.')
+                if not rows:st.info('Няма зареден мини бар за този престой.')
+            finally:cur.close();conn.close()
+        else:st.info('Няма активно настаняване.')
+    except Exception as error:st.warning(f'Мини барът не е достъпен: {error}')
+
 # =====================================
 # КОЛИЧКА
 # =====================================
@@ -798,13 +831,13 @@ else:
 
         with c5:
             st.write(
-                f"€ {row_total:.2f}"
+                "🎁 Комплимент" if room_service_gift else f"€ {row_total:.2f}"
             )
 
         total += row_total
 
     st.success(
-        f"{t['total']}: € {total:.2f}"
+        "🎁 За плащане: €0.00" if room_service_gift else f"{t['total']}: € {total:.2f}"
     )
 
     # =====================================
@@ -827,7 +860,8 @@ with send_col:
         t["send_order"],
         key="send_room_service_order",
         type="primary",
-        use_container_width=True
+        use_container_width=True,
+        disabled=current_stay_id is None
     ):
         try:
             order_id = create_room_service_order(
