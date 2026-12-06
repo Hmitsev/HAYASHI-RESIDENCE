@@ -4,17 +4,22 @@ from zoneinfo import ZoneInfo
 from html import escape
 from pathlib import Path
 import base64
+import mimetypes
 import streamlit as st
 import os
 from database.db import get_connection
 
 st.set_page_config(page_title='Спа и Фитнес',page_icon='💆',layout='wide',initial_sidebar_state='collapsed')
-st.markdown('''<style>
-.stApp{background:radial-gradient(circle at top,#302517,#101724 60%,#070b11);color:#f4e7cb}
-h1,h2,h3{color:#f5d37b!important}
-[data-testid="stVerticalBlockBorderWrapper"],[data-testid="stMetric"]{background:rgba(13,21,33,.85);border:1px solid #8b703e;border-radius:14px;padding:10px}
-@keyframes spaBell{0%,100%{transform:rotate(0)}20%{transform:rotate(18deg)}40%{transform:rotate(-16deg)}60%{transform:rotate(10deg)}}
-.spa-bell{font-size:44px;display:inline-block;animation:spaBell .85s infinite}
+SPA_BACKGROUND = Path('assets') / 'спа.фитнес.jpg'
+spa_bg = base64.b64encode(SPA_BACKGROUND.read_bytes()).decode('ascii') if SPA_BACKGROUND.is_file() else ''
+if not spa_bg:
+    st.warning('Липсва фонът assets/спа.фитнес.jpg')
+st.markdown(f'''<style>
+.stApp{{background:linear-gradient(rgba(4,6,10,.57),rgba(4,6,10,.75)),url("data:image/jpeg;base64,{spa_bg}") center center / cover fixed no-repeat;background-color:#080b10;color:#f4e7cb}}
+h1,h2,h3{{color:#f5d37b!important}}
+[data-testid="stVerticalBlockBorderWrapper"],[data-testid="stMetric"]{{background:rgba(13,21,33,.85);border:1px solid #8b703e;border-radius:14px;padding:10px}}
+@keyframes spaBell{{0%,100%{{transform:rotate(0)}}20%{{transform:rotate(18deg)}}40%{{transform:rotate(-16deg)}}60%{{transform:rotate(10deg)}}}}
+.spa-bell{{font-size:44px;display:inline-block;animation:spaBell .85s infinite}}
 </style>''',unsafe_allow_html=True)
 
 # Independent staff access; change to environment secret before public production use.
