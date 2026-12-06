@@ -912,6 +912,11 @@ def reception_finance_rows():
                    s.completed_at, s.request_status, s.total_amount, s.service_name
             FROM spa_requests s
             JOIN hotel_rooms r ON r.id=s.room_id
+            UNION ALL
+            SELECT 'MINIBAR', c.id, r.room_number, c.created_at,
+                   c.posted_at, c.charge_status, c.total_amount, c.description
+            FROM room_charges c JOIN hotel_rooms r ON r.id=c.room_id
+            WHERE c.source_type='MINIBAR'
             ORDER BY 4 DESC
         """)
         return cur.fetchall()
@@ -949,7 +954,7 @@ def reception_finance_panel():
         st.warning('Невалиден период.')
         return
     a,b,c=st.columns([2,2,3])
-    departments=a.multiselect('Подразделение',['ROOM SERVICE','SPA / FITNESS'],key='rec_fin_departments')
+    departments=a.multiselect('Подразделение',['ROOM SERVICE','SPA / FITNESS','MINIBAR'],key='rec_fin_departments')
     statuses=sorted({str(r[5]) for r in rows})
     chosen_status=b.multiselect('Статус',statuses,key='rec_fin_statuses')
     query=c.text_input('🔎 Стая, номер или услуга',key='rec_fin_search').strip().casefold()
@@ -962,7 +967,7 @@ def reception_finance_panel():
         if query and query not in f'{r[0]} {r[1]} {r[2]} {r[7]}'.casefold():continue
         filtered.append(r)
     amount=sum(float(r[6] or 0) for r in filtered)
-    done=sum(float(r[6] or 0) for r in filtered if r[5]=='COMPLETED')
+    done=sum(float(r[6] or 0) for r in filtered if r[5]=='COMPLETED' or (r[0]=='MINIBAR' and r[5]=='POSTED'))
     k1,k2,k3=st.columns(3)
     k1.metric('Записи',len(filtered))
     k2.metric('Субтотал · всички статуси',f'€ {amount:,.2f}')
@@ -1086,13 +1091,15 @@ def admin_live_dashboard():
     STAFF_VIEW = "👥 Служители"
     ROOMS_VIEW = "🏨 Стаи"
     FINANCE_VIEW = "💶 Финанси"
+    MINIBAR_VIEW = "🧺 Мини бар"
     
     admin_views = [
         OVERVIEW_VIEW,
         STATISTICS_VIEW,
         STAFF_VIEW,
         ROOMS_VIEW,
-        FINANCE_VIEW
+        FINANCE_VIEW,
+        MINIBAR_VIEW
     ]
     
     if "admin_view" not in st.session_state:
@@ -1113,6 +1120,48 @@ def admin_live_dashboard():
     st.divider()
     
     
+    if admin_view == MINIBAR_VIEW:
+          st.subheader('🧺 Мини бар · заявки за дозареждане')
+          st.caption('„Предай на служител“ създава задача. Наличността се възстановява едва след потвърждение за реално зареждане.')
+          conn=get_connection();cur=conn.cursor()
+          try:
+              cur.execute('''SELECT t.id,r.room_number,t.item_code,t.qty,t.status,t.stay_id
+                  FROM minibar_restock_tasks t JOIN hotel_stays s ON s.id=t.stay_id
+                  JOIN hotel_rooms r ON r.id=s.room_id
+                  WHERE s.ended_at IS NULL ORDER BY t.created_at DESC''')
+              tasks=cur.fetchall()
+              for task_id,room,code,qty,status,stay_id in tasks:
+                  with st.container(border=True):
+                      st.write(f'Стая {room} · {code} · {qty} бр. · {status}')
+                      if status=='ASSIGNED' and st.button('✅ Потвърди реално зареждане',key=f'restock_done_{task_id}'):
+                          cur.execute('''SELECT initial_qty,consumed_qty FROM minibar_inventory
+                              WHERE stay_id=%s AND item_code=%s FOR UPDATE''',(stay_id,code))
+                          inventory=cur.fetchone()
+                          if not inventory:raise ValueError('Липсва мини бар запис.')
+                          # Keep consumed quantity for financial accounting; increase loaded stock.
+                          cur.execute('''UPDATE minibar_inventory SET initial_qty=initial_qty+%s
+                              WHERE stay_id=%s AND item_code=%s''',(qty,stay_id,code))
+                          cur.execute("UPDATE minibar_restock_tasks SET status='DONE',completed_at=now() WHERE id=%s",(task_id,))
+                          conn.commit();st.rerun(scope='fragment')
+              cur.execute('''SELECT s.id,r.room_number,i.item_code,
+                      GREATEST(i.consumed_qty-(i.initial_qty-1),0) AS shortage
+                  FROM minibar_inventory i JOIN hotel_stays s ON s.id=i.stay_id
+                  JOIN hotel_rooms r ON r.id=s.room_id WHERE s.ended_at IS NULL
+                  AND i.initial_qty-i.consumed_qty<1
+                  ORDER BY r.room_number,i.item_code''')
+              shortages=cur.fetchall()
+              st.markdown('### Стаи за проверка')
+              for stay_id,room,code,shortage in shortages:
+                  st.write(f'Стая {room} · {code} · липсва до стандартния 1 бр.')
+                  if st.button('📤 Предай на служител',key=f'assign_{stay_id}_{code}'):
+                      cur.execute('''INSERT INTO minibar_restock_tasks(stay_id,item_code,qty,status)
+                          VALUES(%s,%s,1,'ASSIGNED')
+                          ON CONFLICT (stay_id,item_code) WHERE status='ASSIGNED' DO NOTHING''',(stay_id,code))
+                      conn.commit();st.rerun(scope='fragment')
+          except Exception as error:
+              conn.rollback();st.error(f'Мини бар: {error}')
+          finally:cur.close();conn.close()
+          return
     if admin_view == FINANCE_VIEW:
         reception_finance_panel()
         return
