@@ -388,8 +388,8 @@ st.markdown(
     unsafe_allow_html=True
 )
 
-room_service_column, spa_column, activities_column, assistance_column = st.columns(
-    4,
+room_service_column, spa_column, assistance_column = st.columns(
+    3,
     gap="medium"
 )
 
@@ -441,56 +441,25 @@ with spa_column:
             font-weight:600;
             margin-bottom:8px;
         ">
-            {t["spa_description"]}
+            {"Масажи, релакс и фитнес резервации" if st.session_state.lang == "bg" else "Massage, wellness and fitness reservations"}
         </div>
         """,
         unsafe_allow_html=True
     )
 
     if st.button(
-        f"✧ {t['spa']}",
+        "✧ СПА и Фитнес" if st.session_state.lang == "bg" else "✧ SPA & Fitness",
         key="spa_btn",
         type="primary",
         use_container_width=True
     ):
         open_hotel_page(
             "pages/02_SPA.py",
-            "SPA",
-            "SPA"
+            "СПА и Фитнес",
+            "SPA & Fitness"
         )
 
 
-# =========================================================
-# ACTIVITIES
-# =========================================================
-
-with activities_column:
-    st.markdown(
-        f"""
-        <div style="
-            text-align:center;
-            color:#F5D77B;
-            font-size:15px;
-            font-weight:600;
-            margin-bottom:8px;
-        ">
-            {t["activities_description"]}
-        </div>
-        """,
-        unsafe_allow_html=True
-    )
-
-    if st.button(
-        f"✧ {t['activities']}",
-        key="activities_btn",
-        type="primary",
-        use_container_width=True
-    ):
-        open_hotel_page(
-            "pages/03_Activities.py",
-            "Дейности",
-            "Activities"
-        )
 # =========================================================
 # ASSISTANCE
 # =========================================================
