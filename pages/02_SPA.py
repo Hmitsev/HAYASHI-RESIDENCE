@@ -4,7 +4,8 @@ from pathlib import Path
 from datetime import date
 from database.db import get_connection
 from spa_calendar import services, slots, book_massage, reserve_relax_day
-from hotel_extras import stay_for_room, included_days, day_visit, DAY_PRICES
+from hotel_extras import stay_for_room, included_days, DAY_PRICES
+from day_visit_multi import day_visit
 if "spa_request_success" not in st.session_state:
     st.session_state.spa_request_success = False
 from translations import get_translations    
@@ -280,6 +281,33 @@ with spa_col:
                             st.success(f'Заявка №{booking} е записана. Очаква потвърждение от SPA.')
                         except Exception as error:
                             st.error(f'Часът не е записан: {error}. Обнови свободните часове.')
+            with st.expander('👥 Масаж за повече хора · отделни часове'):
+                from spa_group_booking import book_group_massage
+                people=st.number_input('Брой хора за масаж',min_value=2,max_value=6,value=2,step=1,key='massage_people')
+                st.caption('За всеки човек се избира самостоятелен час. Заетите часове не могат да се резервират повторно.')
+                selections=[]
+                for person in range(int(people)):
+                    with st.container(border=True):
+                        st.write(f'**Посетител {person+1}**')
+                        service_id=st.selectbox('Масаж',[r[0] for r in catalog],
+                            format_func=lambda i:next(f'{r[1]} · €{r[3]:.2f}' for r in catalog if r[0]==i),key=f'group_service_{person}')
+                        svc=next(r for r in catalog if r[0]==service_id)
+                        d=st.date_input('Дата',min_value=date.today(),key=f'group_date_{person}')
+                        try: options=[slot[0] for slot in slots(d,svc[2]) if slot[2]]
+                        except Exception as error:
+                            st.error(str(error));options=[]
+                        if options:
+                            tm=st.selectbox('Начален час',options,format_func=lambda t:t.strftime('%H:%M'),key=f'group_time_{person}')
+                            selections.append((service_id,d,tm))
+                        else:st.warning('Няма свободни часове.')
+                if len(selections)==int(people):
+                    total=sum(float(next(r[3] for r in catalog if r[0]==sid)) for sid,_,_ in selections)
+                    st.info(f'Обща стойност за {people} масажа: €{total:.2f}')
+                    if st.button('✅ Резервирай всички масажи',key='group_massage_confirm'):
+                        try:
+                            ids=book_group_massage(room_number,selections)
+                            st.success(f'Записани са {len(ids)} отделни масажа. Група #{ids[0]}.')
+                        except Exception as error:st.error(f'Резервациите не са записани: {error}')
         with tab_relax:
             st.subheader('🧘 Релакс зона')
             stay=stay_for_room(room_number)
