@@ -1668,7 +1668,6 @@ def reception_live_dashboard():
     view_options = [
         ACTIVITIES_VIEW,
         ACTIVE_VIEW,
-        SPA_VIEW,
         SERVICE_VIEW,
         ROOM_BILLS_VIEW,
         COMPLETED_VIEW
