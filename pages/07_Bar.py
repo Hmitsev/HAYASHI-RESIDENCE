@@ -157,6 +157,8 @@ def excel_data(orders):
 
 header, exit_col = st.columns([7,1])
 header.title('📊 Admin · Casa Bala')
+from hotel_alerts import bell
+bell('CASA_BALA')
 header.caption('Hayashi Residence · Room Service · оперативни статуси и финансови справки')
 if exit_col.button('🚪 Изход'):
     st.session_state.bar_auth = False
@@ -190,7 +192,7 @@ def live_overview():
         order_card(order)
 
 
-view = st.radio('Раздел', ['📡 моментен статус','🧾 Сметки по стаи · 24 часа','📚 Постоянен архив и оборот'],horizontal=True)
+view = st.radio('Раздел', ['📡 Жив статус','🧾 Сметки по стаи · 24 часа','📚 Постоянен архив и оборот'],horizontal=True)
 if view == '📡 Жив статус':
     live_overview()
 else:
