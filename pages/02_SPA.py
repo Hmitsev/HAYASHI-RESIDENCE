@@ -4,6 +4,7 @@ from pathlib import Path
 from datetime import date
 from database.db import get_connection
 from spa_calendar import services, slots, book_massage, reserve_relax_day
+from hotel_extras import stay_for_room, included_days, day_visit, DAY_PRICES
 if "spa_request_success" not in st.session_state:
     st.session_state.spa_request_success = False
 from translations import get_translations    
@@ -280,31 +281,37 @@ with spa_col:
                         except Exception as error:
                             st.error(f'Часът не е записан: {error}. Обнови свободните часове.')
         with tab_relax:
-            st.write('Достъпът до релакс зоната се резервира само по ден, без конкретен час.')
-            relax_date=st.date_input('Ден за релакс зона',min_value=date.today(),key='relax_day')
-            if st.button('✅ Заяви релакс зона',key='reserve_relax'):
+            st.subheader('🧘 Релакс зона')
+            stay=stay_for_room(room_number)
+            days=sorted(set(included_days(stay[0],'RELAX') + included_days(stay[0],'SPA'))) if stay else []
+            if days:
+                st.success('🎁 Комплимент от HAYASHI RESIDENCE! Заповядайте в релакс зоната в посочените дни: '+', '.join(d.strftime('%d.%m.%Y') for d in days))
+            else:
+                st.info('Релакс зона · €40.00 на човек за ден.')
+            day=st.date_input('Ден за посещение',min_value=date.today(),key='relax_visit_day')
+            complimentary=day in days
+            st.caption('🎁 Включено в престоя · €0.00' if complimentary else 'Цена за избрания ден: €40.00')
+            if st.button('✅ Потвърди релакс посещение',key='relax_visit_confirm'):
                 try:
-                    reserve_relax_day(room_number,relax_date)
-                    st.success(f'Записан ден: {relax_date:%d.%m.%Y}.')
+                    amount,gift=day_visit(room_number,'RELAX',day)
+                    st.success(f'Посещението е записано. За плащане: €{amount:.2f}.')
                 except Exception as error:st.error(str(error))
 with fitness_col:
     with st.container(border=True):
-        st.subheader('🏋️ Фитнес' if st.session_state.lang == 'bg' else '🏋️ Fitness')
-        st.caption('Посещение по ден, без избор на час.' if st.session_state.lang == 'bg' else 'Day-only visit, no time slot.')
-        fitness_day=st.date_input('Избери ден' if st.session_state.lang == 'bg' else 'Choose day',min_value=date.today(),key='fitness_visit_day')
-        if st.button('✅ Запази фитнес посещение',key='fitness_day_submit',use_container_width=True,type='primary'):
+        st.subheader('🏋️ Фитнес')
+        stay=stay_for_room(room_number)
+        days=included_days(stay[0],'FITNESS') if stay else []
+        if days:
+            st.success('🎁 Комплимент от HAYASHI RESIDENCE! Можете да посетите фитнеса в посочените дни: '+', '.join(d.strftime('%d.%m.%Y') for d in days))
+        else:
+            st.info('Фитнес · €10.00 на човек за ден.')
+        day=st.date_input('Ден за фитнес',min_value=date.today(),key='fitness_visit_day')
+        st.caption('🎁 Включено в престоя · €0.00' if day in days else 'Цена за избрания ден: €10.00')
+        if st.button('✅ Потвърди фитнес посещение',key='fitness_visit_confirm',type='primary',use_container_width=True):
             try:
-                from guest_stays import entitlements, reserve_fitness
-                stay_id, days, _ = entitlements(room_number)
-                if not stay_id:
-                    st.warning('Няма активно настаняване за стаята.')
-                elif fitness_day not in days.get('FITNESS',[]):
-                    st.warning('Избраният ден не е включен във фитнес комплимента. Свържете се с рецепцията.')
-                else:
-                    reserve_fitness(stay_id,fitness_day)
-                    st.success(f'Посещението е записано за {fitness_day:%d.%m.%Y}.')
-            except Exception as error:
-                st.error(f'Фитнес посещението не е записано: {error}')
+                amount,gift=day_visit(room_number,'FITNESS',day)
+                st.success(f'Посещението е записано. За плащане: €{amount:.2f}.')
+            except Exception as error:st.error(str(error))
 # =====================================
 # БРАНДИРАНЕ
 # =====================================
