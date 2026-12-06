@@ -195,7 +195,7 @@ with title_col:
             letter-spacing:1px;
             padding-top:4px;
         ">
-            👨‍🍳 HAYASHI · KITCHEN & LOBBY
+            👨‍🍳 HAYASHI · KITCHEN & LOBBY CASA BALA
         </div>
         """,
         unsafe_allow_html=True,
