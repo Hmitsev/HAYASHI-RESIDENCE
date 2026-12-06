@@ -1433,7 +1433,7 @@ from datetime import date, timedelta
 from guest_stays import active_stay
 
 COMPLIMENT_LABELS = {'FITNESS':'🏋️ Фитнес комплимент',
-                     'SPA':'💆 SPA комплимент', 'RELAX':'🧘 Релакс зона'}
+                     'SPA':'💆 СПА зона комплимент', 'RELAX':'🧘 Релакс зона', 'BREAKFAST':'🍳 Закуска комплимент', 'DINNER':'🍽️ Вечеря комплимент'}
 MINIBAR_LABELS = {'CHOCOLATE':'🍫 Шоколад','BEER':'🍺 Бира','ALMONDS':'🥜 Бадеми'}
 
 def room_management_panel():
@@ -1525,24 +1525,6 @@ def room_management_panel():
                 conn.commit();st.success('Стаята е освободена.');st.rerun(scope='fragment')
             except Exception as e:conn.rollback();st.error(str(e))
             finally:cur.close();conn.close()
-    with st.container(border=True):
-        st.markdown('### 🧺 Мини бар · наличности за стаята')
-        conn=get_connection();cur=conn.cursor()
-        try:
-            cur.execute('SELECT item_code,initial_qty,consumed_qty,unit_price FROM minibar_inventory WHERE stay_id=%s ORDER BY item_code',(stay_id,))
-            inventory=cur.fetchall()
-            for code,initial,consumed,price in inventory:
-                with st.form(f'minibar_{stay_id}_{code}'):
-                    st.write(MINIBAR_LABELS[code]);a,b,c=st.columns(3)
-                    stock=a.number_input('Заредени',min_value=0,value=initial,step=1)
-                    used=b.number_input('Използвани',min_value=0,max_value=max(stock,0),value=min(consumed,stock),step=1)
-                    unit=c.number_input('Цена €',min_value=0.0,value=float(price),step=.5)
-                    if st.form_submit_button('💾 Запази'):
-                        cur.execute("""UPDATE minibar_inventory SET initial_qty=%s,consumed_qty=%s,unit_price=%s
-                                       WHERE stay_id=%s AND item_code=%s""",(stock,used,unit,stay_id,code))
-                        conn.commit();st.rerun(scope='fragment')
-        except Exception as e:conn.rollback();st.error(str(e))
-        finally:cur.close();conn.close()
 
 def get_room_id(number):
     conn=get_connection();cur=conn.cursor()
@@ -1918,7 +1900,7 @@ def reception_live_dashboard():
             sync_room_service_charges()
             sync_spa_charges()
             sync_activity_charges()
-            sync_minibar_charges()
+            # New minibar requests create room_charges atomically at guest confirmation.
     
             open_charge_rows = get_open_room_charges()
     
@@ -2107,7 +2089,7 @@ def reception_live_dashboard():
     
         return
     if view_mode == COMPLETED_VIEW:
-        archive_mode = st.radio('📜 Приключени', ['Room Service','МИНИ БАР'],horizontal=True)
+        archive_mode = st.radio('📜 Приключени', ['Room Service'],horizontal=True)
         if archive_mode == 'МИНИ БАР':
             st.subheader('🧺 Мини бар · справка по стаи')
             conn=get_connection();cur=conn.cursor()
