@@ -289,33 +289,22 @@ with spa_col:
                 except Exception as error:st.error(str(error))
 with fitness_col:
     with st.container(border=True):
-        st.subheader("🏋️ Фитнес" if st.session_state.lang == "bg" else "🏋️ Fitness")
-        st.write("Изпратете запитване за достъп до фитнес залата или предпочитан час."
-                 if st.session_state.lang == "bg" else
-                 "Request fitness access or a preferred time.")
-        st.info("Екипът ще потвърди възможностите и условията."
-                if st.session_state.lang == "bg" else
-                "Our team will confirm availability and terms.")
-        with st.popover(t["information_booking"], use_container_width=True):
-            st.markdown("### 🏋️ Фитнес резервация" if st.session_state.lang == "bg" else "### 🏋️ Fitness booking")
-            st.write(t["activity_instruction"])
-            fitness_text = st.text_area(
-                t["your_message"],
-                placeholder=("Например: Фитнес за двама утре в 10:00 ч."
-                             if st.session_state.lang == "bg" else
-                             "Example: Fitness for two tomorrow at 10:00."),
-                key="fitness_reservation_message", height=130)
-            st.caption(t["activity_reception_message"])
-            if st.button(t["send_request"], key="send_fitness_request", type="primary", use_container_width=True):
-                if not fitness_text.strip():
-                    st.warning(t["empty_message"])
+        st.subheader('🏋️ Фитнес' if st.session_state.lang == 'bg' else '🏋️ Fitness')
+        st.caption('Посещение по ден, без избор на час.' if st.session_state.lang == 'bg' else 'Day-only visit, no time slot.')
+        fitness_day=st.date_input('Избери ден' if st.session_state.lang == 'bg' else 'Choose day',min_value=date.today(),key='fitness_visit_day')
+        if st.button('✅ Запази фитнес посещение',key='fitness_day_submit',use_container_width=True,type='primary'):
+            try:
+                from guest_stays import entitlements, reserve_fitness
+                stay_id, days, _ = entitlements(room_number)
+                if not stay_id:
+                    st.warning('Няма активно настаняване за стаята.')
+                elif fitness_day not in days.get('FITNESS',[]):
+                    st.warning('Избраният ден не е включен във фитнес комплимента. Свържете се с рецепцията.')
                 else:
-                    try:
-                        request_id = create_fitness_request(room_number, fitness_text)
-                        st.session_state.fitness_request_success = request_id
-                        st.rerun()
-                    except Exception as error:
-                        st.error(f"{t['request_error']}: {error}")
+                    reserve_fitness(stay_id,fitness_day)
+                    st.success(f'Посещението е записано за {fitness_day:%d.%m.%Y}.')
+            except Exception as error:
+                st.error(f'Фитнес посещението не е записано: {error}')
 # =====================================
 # БРАНДИРАНЕ
 # =====================================
