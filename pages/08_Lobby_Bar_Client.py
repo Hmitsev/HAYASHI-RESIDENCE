@@ -52,6 +52,8 @@ def change_appointment(appointment_id,new_status):
     finally:cur.close();conn.close()
 
 st.title('💆 HAYASHI · Спа и Фитнес')
+from hotel_alerts import bell
+bell('SPA')
 if st.button('🚪 Изход'):
     st.session_state.spa_staff_auth=False;st.rerun()
 tab_calendar,tab_requests,tab_relax,tab_archive,tab_bills=st.tabs(['📅 Масажи · календар','📋 SPA заявки','🧘 Релакс и фитнес','✅ Приключени','🧾 Сметки по стаи'])
