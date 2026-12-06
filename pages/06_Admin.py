@@ -1121,47 +1121,57 @@ def admin_live_dashboard():
     
     
     if admin_view == MINIBAR_VIEW:
-          st.subheader('🧺 Мини бар · заявки за дозареждане')
-          st.caption('„Предай на служител“ създава задача. Наличността се възстановява едва след потвърждение за реално зареждане.')
-          conn=get_connection();cur=conn.cursor()
-          try:
-              cur.execute('''SELECT t.id,r.room_number,t.item_code,t.qty,t.status,t.stay_id
-                  FROM minibar_restock_tasks t JOIN hotel_stays s ON s.id=t.stay_id
-                  JOIN hotel_rooms r ON r.id=s.room_id
-                  WHERE s.ended_at IS NULL ORDER BY t.created_at DESC''')
-              tasks=cur.fetchall()
-              for task_id,room,code,qty,status,stay_id in tasks:
-                  with st.container(border=True):
-                      st.write(f'Стая {room} · {code} · {qty} бр. · {status}')
-                      if status=='ASSIGNED' and st.button('✅ Потвърди реално зареждане',key=f'restock_done_{task_id}'):
-                          cur.execute('''SELECT initial_qty,consumed_qty FROM minibar_inventory
-                              WHERE stay_id=%s AND item_code=%s FOR UPDATE''',(stay_id,code))
-                          inventory=cur.fetchone()
-                          if not inventory:raise ValueError('Липсва мини бар запис.')
-                          # Keep consumed quantity for financial accounting; increase loaded stock.
-                          cur.execute('''UPDATE minibar_inventory SET initial_qty=initial_qty+%s
-                              WHERE stay_id=%s AND item_code=%s''',(qty,stay_id,code))
-                          cur.execute("UPDATE minibar_restock_tasks SET status='DONE',completed_at=now() WHERE id=%s",(task_id,))
-                          conn.commit();st.rerun(scope='fragment')
-              cur.execute('''SELECT s.id,r.room_number,i.item_code,
-                      GREATEST(i.consumed_qty-(i.initial_qty-1),0) AS shortage
-                  FROM minibar_inventory i JOIN hotel_stays s ON s.id=i.stay_id
-                  JOIN hotel_rooms r ON r.id=s.room_id WHERE s.ended_at IS NULL
-                  AND i.initial_qty-i.consumed_qty<1
-                  ORDER BY r.room_number,i.item_code''')
-              shortages=cur.fetchall()
-              st.markdown('### Стаи за проверка')
-              for stay_id,room,code,shortage in shortages:
-                  st.write(f'Стая {room} · {code} · липсва до стандартния 1 бр.')
-                  if st.button('📤 Предай на служител',key=f'assign_{stay_id}_{code}'):
-                      cur.execute('''INSERT INTO minibar_restock_tasks(stay_id,item_code,qty,status)
-                          VALUES(%s,%s,1,'ASSIGNED')
-                          ON CONFLICT (stay_id,item_code) WHERE status='ASSIGNED' DO NOTHING''',(stay_id,code))
-                      conn.commit();st.rerun(scope='fragment')
-          except Exception as error:
-              conn.rollback();st.error(f'Мини бар: {error}')
-          finally:cur.close();conn.close()
-          return
+        st.subheader('🧺 Мини бар · продукти, цени и стаи')
+        conn=get_connection();cur=conn.cursor()
+        try:
+            cur.execute('SELECT id,name,default_price,default_qty,active FROM hotel_minibar_products ORDER BY name')
+            catalog=cur.fetchall()
+            with st.expander('➕ Добави нов продукт'):
+                with st.form('new_minibar_product'):
+                    name=st.text_input('Име на продукт')
+                    price=st.number_input('Цена €',min_value=0.0,step=0.5)
+                    qty=st.number_input('Стандартна бройка',min_value=0,step=1,value=1)
+                    if st.form_submit_button('Добави'):
+                        if not name.strip():st.error('Въведи име.')
+                        else:
+                            cur.execute('''INSERT INTO hotel_minibar_products(name,default_price,default_qty)
+                              VALUES(%s,%s,%s) ON CONFLICT(name) DO UPDATE SET
+                              default_price=EXCLUDED.default_price,default_qty=EXCLUDED.default_qty''',(name.strip(),price,qty))
+                            conn.commit();st.rerun(scope='fragment')
+            st.markdown('### Каталог')
+            for pid,name,price,qty,active in catalog:
+                with st.expander(name):
+                    with st.form(f'mb_catalog_{pid}'):
+                        newprice=st.number_input('Цена €',min_value=0.0,value=float(price),step=.5,key=f'catprice_{pid}')
+                        newqty=st.number_input('Стандартна бройка',min_value=0,value=int(qty),step=1,key=f'catqty_{pid}')
+                        enabled=st.checkbox('Активен',value=active,key=f'catactive_{pid}')
+                        if st.form_submit_button('💾 Запази каталог'):
+                            cur.execute('UPDATE hotel_minibar_products SET default_price=%s,default_qty=%s,active=%s WHERE id=%s',(newprice,newqty,enabled,pid))
+                            conn.commit();st.rerun(scope='fragment')
+            st.markdown('### Управление по стаи')
+            cur.execute('''SELECT s.id,r.room_number FROM hotel_stays s JOIN hotel_rooms r ON r.id=s.room_id
+              WHERE s.ended_at IS NULL ORDER BY r.room_number''')
+            stays=cur.fetchall()
+            if stays:
+                sid=st.selectbox('Стая',[x[0] for x in stays],format_func=lambda i:next(f'Стая {n}' for j,n in stays if j==i))
+                cur.execute('''SELECT p.id,p.name,COALESCE(x.quantity,0),COALESCE(x.price,p.default_price),p.default_qty
+                   FROM hotel_minibar_products p LEFT JOIN hotel_minibar_room_stock x
+                   ON x.product_id=p.id AND x.stay_id=%s ORDER BY p.name''',(sid,))
+                for pid,name,stock,price,default in cur.fetchall():
+                    with st.form(f'mb_room_{sid}_{pid}'):
+                        st.write(f'**{name}**')
+                        c1,c2=st.columns(2)
+                        q=c1.number_input('Наличност',min_value=0,value=int(stock),step=1,key=f'mbstock_{sid}_{pid}')
+                        pr=c2.number_input('Цена € за стаята',min_value=0.0,value=float(price),step=.5,key=f'mbprice_{sid}_{pid}')
+                        if st.form_submit_button('💾 Запази за стаята'):
+                            cur.execute('''INSERT INTO hotel_minibar_room_stock(stay_id,product_id,quantity,price)
+                               VALUES(%s,%s,%s,%s) ON CONFLICT(stay_id,product_id)
+                               DO UPDATE SET quantity=EXCLUDED.quantity,price=EXCLUDED.price''',(sid,pid,q,pr))
+                            conn.commit();st.rerun(scope='fragment')
+            else:st.info('Няма активни престои.')
+        except Exception as error:conn.rollback();st.error(f'Мини бар: {error}')
+        finally:cur.close();conn.close()
+        return
     if admin_view == FINANCE_VIEW:
         reception_finance_panel()
         return
