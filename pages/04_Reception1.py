@@ -1162,6 +1162,14 @@ def complete_room_bill(room_id):
             )
         )
 
+        cur.execute("""SELECT id FROM hotel_stays WHERE room_id=%s AND ended_at IS NULL FOR UPDATE""",(room_id,))
+        stay_row=cur.fetchone()
+        if stay_row:
+            cur.execute("""SELECT COUNT(*) FROM room_service_orders
+                WHERE stay_id=%s AND order_status NOT IN ('COMPLETED','CANCELLED')""",(stay_row[0],))
+            if cur.fetchone()[0]:
+                raise ValueError('Има незавършени Room Service поръчки. Първо ги приключете.')
+            cur.execute('UPDATE hotel_stays SET ended_at=now() WHERE id=%s',(stay_row[0],))
         conn.commit()
 
         return checkout_group_id
@@ -1187,6 +1195,8 @@ def sync_room_service_charges():
             """
             INSERT INTO room_charges (
                 room_id,
+                stay_id,
+                complimentary,
                 source_type,
                 source_id,
                 source_item_id,
@@ -1201,17 +1211,17 @@ def sync_room_service_charges():
             )
             SELECT
                 rso.room_id,
+                rso.stay_id,
+                rso.complimentary,
                 'ROOM_SERVICE',
                 rso.id,
                 rsoi.id,
                 'ROOM_SERVICE_ITEM:' || rsoi.id::text,
-                rsoi.item_name,
+                CASE WHEN rso.complimentary THEN '🎁 КОМПЛИМЕНТ · ' || rsoi.item_name ELSE rsoi.item_name END,
                 COALESCE(rsoi.quantity, 1),
                 COALESCE(rsoi.unit_price, 0),
-                (
-                    COALESCE(rsoi.quantity, 1)
-                    * COALESCE(rsoi.unit_price, 0)
-                ),
+                CASE WHEN rso.complimentary THEN 0 ELSE
+                    COALESCE(rsoi.quantity, 1) * COALESCE(rsoi.unit_price, 0) END,
                 'OPEN',
                 COALESCE(
                     rso.completed_at,
@@ -1233,6 +1243,7 @@ def sync_room_service_charges():
             ON CONFLICT (source_key)
             DO UPDATE SET
                 description = EXCLUDED.description,
+                complimentary = EXCLUDED.complimentary,
                 quantity = EXCLUDED.quantity,
                 unit_price = EXCLUDED.unit_price,
                 total_amount = EXCLUDED.total_amount,
@@ -1415,6 +1426,147 @@ def sync_activity_charges():
 # =====================================
 
 
+# =====================================
+# HAYASHI ROOM / STAY MANAGEMENT
+# =====================================
+from datetime import date, timedelta
+from guest_stays import active_stay
+
+COMPLIMENT_LABELS = {'FITNESS':'🏋️ Фитнес комплимент',
+                     'SPA':'💆 SPA комплимент', 'RELAX':'🧘 Релакс зона'}
+MINIBAR_LABELS = {'CHOCOLATE':'🍫 Шоколад','BEER':'🍺 Бира','ALMONDS':'🥜 Бадеми'}
+
+def room_management_panel():
+    st.subheader('🏨 Настаняване · управление на стая')
+    rooms_conn = get_connection(); rooms_cur = rooms_conn.cursor()
+    try:
+        rooms_cur.execute('SELECT room_number FROM hotel_rooms WHERE is_active=TRUE ORDER BY room_number')
+        rooms = [r[0] for r in rooms_cur.fetchall()]
+    finally:
+        rooms_cur.close();rooms_conn.close()
+    if not rooms:
+        st.warning('Няма активни стаи.')
+        return
+    room_col, action_col = st.columns([3,2])
+    room = room_col.selectbox('🛏️ Стая',rooms,key='stay_manage_room')
+    if not action_col.button('⚙️ Управление на стая',use_container_width=True):
+        if st.session_state.get('managed_room') != room:
+            st.info('Избери стая и натисни „Управление на стая“.')
+            return
+    st.session_state.managed_room = room
+    stay=active_stay(room)
+    if not stay:
+        st.warning('Няма активно настаняване. Нова стая се активира след приключване на предишния престой.')
+        if st.button('➕ Нов престой за стаята',type='primary'):
+            conn=get_connection();cur=conn.cursor()
+            try:
+                cur.execute('INSERT INTO hotel_stays(room_id) VALUES (%s) RETURNING id',(get_room_id(room),))
+                new_id=cur.fetchone()[0]
+                cur.execute("INSERT INTO minibar_inventory(stay_id,item_code) VALUES (%s,'CHOCOLATE'),(%s,'BEER'),(%s,'ALMONDS')",(new_id,)*3)
+                conn.commit();st.rerun(scope='fragment')
+            except Exception as e:conn.rollback();st.error(str(e))
+            finally:cur.close();conn.close()
+        return
+    stay_id=stay[0]
+    st.success(f'Активен престой №{stay_id} · стая {room}')
+    with st.container(border=True):
+        st.markdown('### 🎁 Комплименти по дни')
+        start_day=st.date_input('От дата',date.today(),key=f'comp_from_{room}')
+        end_day=st.date_input('До дата',date.today(),key=f'comp_to_{room}')
+        if (end_day-start_day).days>90 or end_day<start_day:
+            st.error('Избери валиден период до 90 дни.')
+        else:
+            for service,label in COMPLIMENT_LABELS.items():
+                enabled=st.checkbox(label,key=f'comp_{service}_{room}')
+                if enabled and st.button(f'💾 Добави дни · {label}',key=f'save_{service}_{room}'):
+                    conn=get_connection();cur=conn.cursor()
+                    try:
+                        for offset in range((end_day-start_day).days+1):
+                            cur.execute("""INSERT INTO stay_compliments(stay_id,service,service_date)
+                               VALUES(%s,%s,%s) ON CONFLICT DO NOTHING""",
+                               (stay_id,service,start_day+timedelta(days=offset)))
+                        conn.commit();st.success('Дните са записани.');st.rerun(scope='fragment')
+                    except Exception as e:conn.rollback();st.error(str(e))
+                    finally:cur.close();conn.close()
+        conn=get_connection();cur=conn.cursor()
+        try:
+            cur.execute('SELECT service,service_date FROM stay_compliments WHERE stay_id=%s ORDER BY service_date',(stay_id,))
+            for service,day in cur.fetchall():
+                a,b=st.columns([5,1]);a.write(f'{COMPLIMENT_LABELS[service]} · {day:%d.%m.%Y}')
+                if b.button('❌',key=f'del_{service}_{day}_{stay_id}'):
+                    cur.execute('DELETE FROM stay_compliments WHERE stay_id=%s AND service=%s AND service_date=%s',(stay_id,service,day))
+                    conn.commit();st.rerun(scope='fragment')
+        finally:cur.close();conn.close()
+    with st.container(border=True):
+        st.markdown('### 🍽️ Room Service комплимент')
+        conn=get_connection();cur=conn.cursor()
+        try:
+            cur.execute('SELECT is_complimentary FROM stay_room_service_policy WHERE stay_id=%s',(stay_id,))
+            old=cur.fetchone();enabled=st.checkbox('Безплатен Room Service за текущия престой',value=bool(old and old[0]),key=f'rs_comp_{room}')
+            if st.button('💾 Запази Room Service комплимент'):
+                cur.execute("""INSERT INTO stay_room_service_policy(stay_id,is_complimentary)
+                    VALUES(%s,%s) ON CONFLICT(stay_id) DO UPDATE SET is_complimentary=EXCLUDED.is_complimentary""",(stay_id,enabled))
+                conn.commit();st.success('Записано. Новите поръчки ще бъдат маркирани според настройката.')
+        except Exception as e:conn.rollback();st.error(str(e))
+        finally:cur.close();conn.close()
+    with st.expander('🚪 Приключване на престой без начисления'):
+        st.warning('Използвай само когато няма отворени сметки и активни поръчки. Историята остава запазена.')
+        confirmed = st.checkbox('Потвърждавам освобождаването на стаята',key=f'checkout_empty_{stay_id}')
+        if st.button('✅ Освободи стаята',disabled=not confirmed,key=f'checkout_stay_{stay_id}'):
+            conn=get_connection();cur=conn.cursor()
+            try:
+                cur.execute('SELECT id FROM hotel_stays WHERE id=%s AND ended_at IS NULL FOR UPDATE',(stay_id,))
+                if not cur.fetchone():raise ValueError('Престоят вече е приключен.')
+                cur.execute("SELECT COUNT(*) FROM room_charges WHERE room_id=%s AND charge_status='OPEN'",(stay[1],))
+                if cur.fetchone()[0]:raise ValueError('Има отворена сметка. Финализирай я от „Сметки по стаи“.')
+                cur.execute("SELECT COUNT(*) FROM room_service_orders WHERE stay_id=%s AND order_status NOT IN ('COMPLETED','CANCELLED')",(stay_id,))
+                if cur.fetchone()[0]:raise ValueError('Има активни поръчки.')
+                cur.execute('UPDATE hotel_stays SET ended_at=now() WHERE id=%s',(stay_id,))
+                conn.commit();st.success('Стаята е освободена.');st.rerun(scope='fragment')
+            except Exception as e:conn.rollback();st.error(str(e))
+            finally:cur.close();conn.close()
+    with st.container(border=True):
+        st.markdown('### 🧺 Мини бар · наличности за стаята')
+        conn=get_connection();cur=conn.cursor()
+        try:
+            cur.execute('SELECT item_code,initial_qty,consumed_qty,unit_price FROM minibar_inventory WHERE stay_id=%s ORDER BY item_code',(stay_id,))
+            inventory=cur.fetchall()
+            for code,initial,consumed,price in inventory:
+                with st.form(f'minibar_{stay_id}_{code}'):
+                    st.write(MINIBAR_LABELS[code]);a,b,c=st.columns(3)
+                    stock=a.number_input('Заредени',min_value=0,value=initial,step=1)
+                    used=b.number_input('Използвани',min_value=0,max_value=max(stock,0),value=min(consumed,stock),step=1)
+                    unit=c.number_input('Цена €',min_value=0.0,value=float(price),step=.5)
+                    if st.form_submit_button('💾 Запази'):
+                        cur.execute("""UPDATE minibar_inventory SET initial_qty=%s,consumed_qty=%s,unit_price=%s
+                                       WHERE stay_id=%s AND item_code=%s""",(stock,used,unit,stay_id,code))
+                        conn.commit();st.rerun(scope='fragment')
+        except Exception as e:conn.rollback();st.error(str(e))
+        finally:cur.close();conn.close()
+
+def get_room_id(number):
+    conn=get_connection();cur=conn.cursor()
+    try:
+        cur.execute('SELECT id FROM hotel_rooms WHERE room_number=%s::text',(str(number),))
+        return cur.fetchone()[0]
+    finally:cur.close();conn.close()
+
+def sync_minibar_charges():
+    conn=get_connection();cur=conn.cursor()
+    try:
+        cur.execute("""INSERT INTO room_charges(room_id,stay_id,source_type,source_id,source_key,
+          description,quantity,unit_price,total_amount,charge_status)
+          SELECT s.room_id,s.id,'MINIBAR',s.id,'MINIBAR:'||s.id::text||':'||i.item_code,
+                 i.item_code,i.consumed_qty,i.unit_price,i.consumed_qty*i.unit_price,'OPEN'
+          FROM minibar_inventory i JOIN hotel_stays s ON s.id=i.stay_id
+          WHERE s.ended_at IS NULL AND i.consumed_qty>0
+          ON CONFLICT(source_key) DO UPDATE SET quantity=EXCLUDED.quantity,
+          unit_price=EXCLUDED.unit_price,total_amount=EXCLUDED.total_amount
+          WHERE room_charges.charge_status='OPEN'""")
+        conn.commit()
+    except Exception:conn.rollback();raise
+    finally:cur.close();conn.close()
+
 @st.fragment(run_every="30s")
 def reception_live_dashboard():
 
@@ -1514,8 +1666,8 @@ def reception_live_dashboard():
     
     
     view_options = [
-        ACTIVE_VIEW,
         ACTIVITIES_VIEW,
+        ACTIVE_VIEW,
         SPA_VIEW,
         SERVICE_VIEW,
         ROOM_BILLS_VIEW,
@@ -1528,7 +1680,7 @@ def reception_live_dashboard():
             f"🍽️ Room Service ({new_room_service_count})"
         ),
         ACTIVITIES_VIEW: (
-            f"🎿 Activities ({new_activity_count})"
+            "🏨 Настаняване"
         ),
         SPA_VIEW: (
             f"💆 SPA ({new_spa_count})"
@@ -1572,238 +1724,9 @@ def reception_live_dashboard():
     # ACTIVITIES ИЗГЛЕД
     # =====================================
     if view_mode == ACTIVITIES_VIEW:
-    
-        try:
-            activity_rows = get_activity_requests()
-    
-        except Exception as error:
-            st.error(
-                "Activities заявките не могат "
-                "да бъдат заредени.\n\n"
-                f"Причина: {error}"
-            )
-            return
-    
-        st.markdown(
-            """
-            <div style="
-                color:#D4AF37;
-                font-size:28px;
-                font-weight:900;
-                margin-bottom:15px;
-            ">
-                🎿 ACTIVITIES ЗАЯВКИ
-            </div>
-            """,
-            unsafe_allow_html=True
-        )
-    
-        activity_col1, activity_col2 = st.columns(2)
-    
-        with activity_col1:
-            st.metric(
-                "Активни заявки",
-                len(activity_rows)
-            )
-    
-        with activity_col2:
-            displayed_new_activity_count = sum(
-                1
-                for row in activity_rows
-                if str(
-                    row[4] or ""
-                ).strip().upper() == "NEW"
-            )
-    
-            st.metric(
-                "Нови заявки",
-                displayed_new_activity_count
-            )
-    
-        st.divider()
-    
-        if not activity_rows:
-            st.success(
-                "Няма активни Activities заявки."
-            )
-    
-        else:
-            activity_statuses = [
-                "NEW",
-                "CONTACTED",
-                "CONFIRMED",
-                "COMPLETED",
-                "CANCELLED"
-            ]
-    
-            activity_status_labels = {
-                "NEW": "🔴 NEW",
-                "CONTACTED": "🟡 CONTACTED",
-                "CONFIRMED": "🟢 CONFIRMED",
-                "COMPLETED": "✅ COMPLETED",
-                "CANCELLED": "❌ CANCELLED"
-            }
-    
-            for activity_row in activity_rows:
-    
-                request_id = activity_row[0]
-                room_number = activity_row[1]
-                activity_name = activity_row[2]
-                guest_message = activity_row[3]
-    
-                request_status = str(
-                    activity_row[4] or "NEW"
-                ).strip().upper()
-    
-                created_at = activity_row[5]
-    
-                saved_activity_amount = float(
-                    activity_row[6] or 0
-                )
-    
-                with st.container(border=True):
-    
-                    title_col, status_col = st.columns(
-                        [5, 2]
-                    )
-    
-                    with title_col:
-                        st.subheader(
-                            f"🎿 Activities заявка #{request_id}"
-                        )
-    
-                        st.markdown(
-                            f"### 🛎️ Стая №{room_number}"
-                        )
-    
-                        st.write(
-                            f"**Дейност:** {activity_name}"
-                        )
-    
-                    with status_col:
-                        st.write(
-                            "Статус: "
-                            f"{activity_status_labels.get(
-                                request_status,
-                                request_status
-                            )}"
-                        )
-    
-                        if created_at:
-                            st.caption(
-                                "Получена: "
-                                f"{created_at.strftime(
-                                    '%d.%m.%Y %H:%M'
-                                )}"
-                            )
-    
-                    st.markdown(
-                        "#### Съобщение от госта"
-                    )
-    
-                    if guest_message:
-                        st.info(
-                            guest_message
-                        )
-                    else:
-                        st.caption(
-                            "Няма допълнително съобщение."
-                        )
-    
-                    # =====================================
-                    # ФОРМА ЗА ACTIVITY СТАТУС И ЦЕНА
-                    # =====================================
-                    with st.form(
-                        key=(
-                            f"activity_status_form_"
-                            f"{request_id}"
-                        ),
-                        clear_on_submit=False
-                    ):
-    
-                        status_select_col, price_col = st.columns(
-                            [2, 2],
-                            vertical_alignment="bottom"
-                        )
-    
-                        with status_select_col:
-                            selected_activity_status = (
-                                st.selectbox(
-                                    "Статус",
-                                    activity_statuses,
-                                    index=(
-                                        activity_statuses.index(
-                                            request_status
-                                        )
-                                        if request_status
-                                        in activity_statuses
-                                        else 0
-                                    ),
-                                    key=(
-                                        f"activity_status_select_"
-                                        f"{request_id}"
-                                    )
-                                )
-                            )
-    
-                        with price_col:
-                            activity_total_amount = (
-                                st.number_input(
-                                    "Цена на услугата (€)",
-                                    min_value=0.00,
-                                    value=saved_activity_amount,
-                                    step=1.00,
-                                    format="%.2f",
-                                    key=(
-                                        f"activity_total_amount_"
-                                        f"{request_id}"
-                                    ),
-                                    help=(
-                                        "Цената се начислява "
-                                        "само при CONFIRMED "
-                                        "или COMPLETED."
-                                    )
-                                )
-                            )
-    
-                        save_activity_status = (
-                            st.form_submit_button(
-                                "💾 Запази статуса",
-                                type="primary",
-                                use_container_width=True
-                            )
-                        )
-    
-                        if save_activity_status:
-                            try:
-                                update_activity_request_status(
-                                    request_id=request_id,
-                                    new_status=(
-                                        selected_activity_status
-                                    ),
-                                    total_amount=(
-                                        activity_total_amount
-                                    )
-                                )
-    
-                                st.rerun(scope="fragment")
-    
-                            except Exception as error:
-                                st.error(
-                                    "Статусът не беше обновен."
-                                    "\n\n"
-                                    f"Причина: {error}"
-                                )
-    
-        st.divider()
-    
-        st.caption(
-            "Powered by HMITSEVAPPS"
-        )
-    
+        room_management_panel()
         return
-    
-                                   
+
     # =====================================
     # ОБСЛУЖВАНЕ
     # =====================================
@@ -1915,6 +1838,33 @@ def reception_live_dashboard():
     # =====================================
     
     if view_mode == SPA_VIEW:
+        with st.expander('📅 SPA календар · масажи',expanded=True):
+            day=st.date_input('Ден за SPA',key='reception_spa_calendar_day')
+            conn=get_connection();cur=conn.cursor()
+            try:
+                cur.execute("""SELECT r.room_number,c.name,a.start_time,a.end_time,
+                  a.status,a.price_snapshot FROM spa_appointments a
+                  JOIN hotel_rooms r ON r.id=a.room_id
+                  JOIN spa_service_catalog c ON c.id=a.service_id
+                  WHERE a.appointment_date=%s ORDER BY a.start_time""",(day,))
+                appointments=cur.fetchall()
+                if not appointments:st.info('Няма масажи за тази дата.')
+                for room,name,start,end,status,price in appointments:
+                    st.write(f'🕒 {start:%H:%M}–{end:%H:%M} · Стая {room} · {name} · {status} · € {price:.2f}')
+            except Exception as error:st.error(f'SPA календарът не е достъпен: {error}')
+            finally:cur.close();conn.close()
+        with st.expander('🧘 Релакс зона · заявки',expanded=True):
+            conn=get_connection();cur=conn.cursor()
+            try:
+                cur.execute("""SELECT r.room_number,d.visit_date,d.status
+                    FROM relax_day_reservations d JOIN hotel_rooms r ON r.id=d.room_id
+                    ORDER BY d.visit_date DESC LIMIT 100""")
+                rows=cur.fetchall()
+                if not rows:st.info('Няма заявки за релакс зона.')
+                for room,visit,status in rows:st.write(f'Стая {room} · {visit:%d.%m.%Y} · {status}')
+            except Exception as error:st.error(f'Релакс заявките не са достъпни: {error}')
+            finally:cur.close();conn.close()
+    if view_mode == SPA_VIEW:
         st.subheader("💆 SPA и Фитнес · статус от специализирания панел")
         st.caption("Само визуализация. Резервации, цени и приключване се управляват от Спа и Фитнес.")
         try:
@@ -1969,6 +1919,7 @@ def reception_live_dashboard():
             sync_room_service_charges()
             sync_spa_charges()
             sync_activity_charges()
+            sync_minibar_charges()
     
             open_charge_rows = get_open_room_charges()
     
@@ -2064,7 +2015,8 @@ def reception_live_dashboard():
                         "SPA": "💆 SPA",
                         "ACTIVITY": "🎿 Activity",
                         "SERVICE": "🔧 Допълнителна услуга",
-                        "MANUAL": "➕ Добавена от рецепция"
+                        "MANUAL": "➕ Добавена от рецепция",
+                        "MINIBAR": "🧺 Мини бар"
                     }
     
                     for item in items:
@@ -2155,6 +2107,23 @@ def reception_live_dashboard():
         )
     
         return
+    if view_mode == COMPLETED_VIEW:
+        archive_mode = st.radio('📜 Приключени', ['Room Service','МИНИ БАР'],horizontal=True)
+        if archive_mode == 'МИНИ БАР':
+            st.subheader('🧺 Мини бар · справка по стаи')
+            conn=get_connection();cur=conn.cursor()
+            try:
+                cur.execute("""SELECT r.room_number,i.item_code,i.initial_qty,i.consumed_qty,i.unit_price
+                  FROM minibar_inventory i JOIN hotel_stays s ON s.id=i.stay_id
+                  JOIN hotel_rooms r ON r.id=s.room_id WHERE s.ended_at IS NULL
+                  ORDER BY r.room_number,i.item_code""")
+                for room,code,initial,used,price in cur.fetchall():
+                    st.write(f'Стая {room} · {MINIBAR_LABELS[code]} · налични {initial-used} · използвани {used} · € {used*price:.2f}')
+            except Exception as e:st.error(str(e))
+            finally:cur.close();conn.close()
+            st.caption('Редакцията на количествата е в Настаняване → Управление на стая.')
+            return
+
     # =====================================
     # ЗАРЕЖДАНЕ НА ROOM SERVICE ДАННИТЕ
     # =====================================
