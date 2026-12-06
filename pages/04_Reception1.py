@@ -1116,71 +1116,64 @@ def build_open_room_bills(rows):
 # ФИНАЛИЗИРАНЕ НА СМЕТКАТА НА СТАЯТА
 # =====================================
 def complete_room_bill(room_id):
-
+    """Post the entire active stay and close it in one transaction."""
     checkout_group_id = str(uuid.uuid4())
-
-    conn = get_connection()
-    cur = conn.cursor()
-
+    conn=get_connection();cur=conn.cursor()
     try:
-        cur.execute(
-            """
-            SELECT id
-            FROM room_charges
-            WHERE room_id = %s
-              AND charge_status = 'OPEN'
-            FOR UPDATE
-            """,
-            (room_id,)
-        )
-
-        charge_rows = cur.fetchall()
-
-        charge_ids = [
-            row[0]
-            for row in charge_rows
-        ]
-
-        if not charge_ids:
-            raise ValueError(
-                "Няма отворени позиции за тази стая."
-            )
-
-        cur.execute(
-            """
-            UPDATE room_charges
-            SET
-                charge_status = 'POSTED',
-                checkout_group_id = %s,
-                posted_at = CURRENT_TIMESTAMP,
-                updated_at = CURRENT_TIMESTAMP
-            WHERE id = ANY(%s)
-            """,
-            (
-                checkout_group_id,
-                charge_ids
-            )
-        )
-
-        cur.execute("""SELECT id FROM hotel_stays WHERE room_id=%s AND ended_at IS NULL FOR UPDATE""",(room_id,))
-        stay_row=cur.fetchone()
-        if stay_row:
-            cur.execute("""SELECT COUNT(*) FROM room_service_orders
-                WHERE stay_id=%s AND order_status NOT IN ('COMPLETED','CANCELLED')""",(stay_row[0],))
-            if cur.fetchone()[0]:
-                raise ValueError('Има незавършени Room Service поръчки. Първо ги приключете.')
-            cur.execute('UPDATE hotel_stays SET ended_at=now() WHERE id=%s',(stay_row[0],))
-        conn.commit()
-
-        return checkout_group_id
-
+        cur.execute('SELECT id FROM hotel_stays WHERE room_id=%s AND ended_at IS NULL FOR UPDATE',(room_id,))
+        stay=cur.fetchone()
+        if not stay:raise ValueError('Няма активен престой за стаята.')
+        sid=stay[0]
+        cur.execute("""SELECT COUNT(*) FROM room_service_orders WHERE stay_id=%s
+            AND order_status NOT IN ('COMPLETED','CANCELLED')""",(sid,))
+        if cur.fetchone()[0]:raise ValueError('Има активни Room Service поръчки.')
+        cur.execute("""SELECT COUNT(*) FROM spa_appointments WHERE room_id=%s
+            AND status IN ('NEW','CONFIRMED')""",(room_id,))
+        if cur.fetchone()[0]:raise ValueError('Има неприключени SPA резервации.')
+        cur.execute("""SELECT COUNT(*) FROM spa_requests WHERE room_id=%s
+            AND request_status NOT IN ('COMPLETED','CANCELLED')""",(room_id,))
+        if cur.fetchone()[0]:raise ValueError('Има неприключени SPA заявки.')
+        # Include legacy unassigned charges only when no prior stay is recorded for this room.
+        cur.execute("""SELECT COUNT(*) FROM room_charges WHERE room_id=%s
+            AND charge_status='OPEN' AND stay_id IS DISTINCT FROM %s""",(room_id,sid))
+        if cur.fetchone()[0]:raise ValueError('Има начисления без връзка с текущия престой. Нужна е ръчна проверка.')
+        cur.execute("""UPDATE room_charges SET charge_status='POSTED',checkout_group_id=%s,
+            posted_at=now(),updated_at=now() WHERE room_id=%s AND stay_id=%s AND charge_status='OPEN'""",
+            (checkout_group_id,room_id,sid))
+        cur.execute('UPDATE hotel_stays SET ended_at=now() WHERE id=%s',(sid,))
+        # Find depleted stock from the new per-stay minibar catalog.
+        cur.execute("""SELECT product_id, GREATEST(p.default_qty-stock.quantity,0)
+            FROM hotel_minibar_room_stock stock JOIN hotel_minibar_products p ON p.id=stock.product_id
+            WHERE stock.stay_id=%s AND stock.quantity<p.default_qty""",(sid,))
+        missing=cur.fetchall()
+        for pid,qty in missing:
+            cur.execute("""INSERT INTO hotel_minibar_turnover_items(stay_id,product_id,missing_qty)
+                VALUES(%s,%s,%s) ON CONFLICT(stay_id,product_id)
+                DO UPDATE SET missing_qty=EXCLUDED.missing_qty""",(sid,pid,qty))
+        state='AWAITING_RESTOCK' if missing else 'READY'
+        cur.execute("""INSERT INTO hotel_room_turnover(room_id,state) VALUES(%s,%s)
+            ON CONFLICT(room_id) DO UPDATE SET state=EXCLUDED.state,updated_at=now()""",(room_id,state))
+        cur.execute('SELECT room_number FROM hotel_rooms WHERE id=%s',(room_id,))
+        room=cur.fetchone()[0]
+        cur.execute("SELECT COUNT(*) FROM hotel_minibar_requests WHERE stay_id=%s AND status='CONFIRMED'",(sid,))
+        used_minibar=cur.fetchone()[0]
+        if used_minibar:
+            cur.execute("""INSERT INTO hotel_staff_notifications(target_panel,room_id,stay_id,event_key,message)
+              VALUES('ADMIN',%s,%s,%s,%s) ON CONFLICT(event_key) DO NOTHING""",
+              (room_id,sid,f'MINIBAR_USED:{sid}',f'Стая {room}: използван минибар ({used_minibar} заявки). Провери наличността.'))
+        if missing:
+            cur.execute("""INSERT INTO hotel_staff_notifications(target_panel,room_id,stay_id,event_key,message)
+              VALUES('ADMIN',%s,%s,%s,%s) ON CONFLICT(event_key) DO NOTHING""",
+              (room_id,sid,f'MINIBAR_CHECKOUT:{sid}',f'Стая {room}: използван минибар, необходимо е дозареждане.'))
+        for target in ('RECEPTION','CASA_BALA'):
+            cur.execute("""INSERT INTO hotel_staff_notifications(target_panel,room_id,stay_id,event_key,message)
+              VALUES(%s,%s,%s,%s,%s) ON CONFLICT(event_key) DO NOTHING""",
+              (target,room_id,sid,f'CHECKOUT:{target}:{sid}',f'Стая {room}: престоят е финализиран.'))
+        conn.commit();return checkout_group_id
     except Exception:
-        conn.rollback()
-        raise
+        conn.rollback();raise
+    finally:cur.close();conn.close()
 
-    finally:
-        cur.close()
-        conn.close()
 # =====================================
 # ROOM SERVICE КЪМ СМЕТКИТЕ ПО СТАИ
 # САМО СЛЕД COMPLETED
@@ -1212,15 +1205,15 @@ def sync_room_service_charges():
             SELECT
                 rso.room_id,
                 rso.stay_id,
-                rso.complimentary,
+                (rso.complimentary OR rsoi.complimentary),
                 'ROOM_SERVICE',
                 rso.id,
                 rsoi.id,
                 'ROOM_SERVICE_ITEM:' || rsoi.id::text,
-                CASE WHEN rso.complimentary THEN '🎁 КОМПЛИМЕНТ · ' || rsoi.item_name ELSE rsoi.item_name END,
+                CASE WHEN rso.complimentary OR rsoi.complimentary THEN '🎁 КОМПЛИМЕНТ · ' || rsoi.item_name ELSE rsoi.item_name END,
                 COALESCE(rsoi.quantity, 1),
                 COALESCE(rsoi.unit_price, 0),
-                CASE WHEN rso.complimentary THEN 0 ELSE
+                CASE WHEN rso.complimentary OR rsoi.complimentary THEN 0 ELSE
                     COALESCE(rsoi.quantity, 1) * COALESCE(rsoi.unit_price, 0) END,
                 'OPEN',
                 COALESCE(
@@ -1460,6 +1453,9 @@ def room_management_panel():
         if st.button('➕ Нов престой за стаята',type='primary'):
             conn=get_connection();cur=conn.cursor()
             try:
+                cur.execute("SELECT state FROM hotel_room_turnover WHERE room_id=%s FOR UPDATE",(get_room_id(room),))
+                state=cur.fetchone()
+                if state and state[0]!='READY':raise ValueError('Стаята чака дозареждане на минибара.')
                 cur.execute('INSERT INTO hotel_stays(room_id) VALUES (%s) RETURNING id',(get_room_id(room),))
                 new_id=cur.fetchone()[0]
                 cur.execute("INSERT INTO minibar_inventory(stay_id,item_code) VALUES (%s,'CHOCOLATE'),(%s,'BEER'),(%s,'ALMONDS')",(new_id,)*3)
@@ -1509,22 +1505,7 @@ def room_management_panel():
                 conn.commit();st.success('Записано. Новите поръчки ще бъдат маркирани според настройката.')
         except Exception as e:conn.rollback();st.error(str(e))
         finally:cur.close();conn.close()
-    with st.expander('🚪 Приключване на престой без начисления'):
-        st.warning('Използвай само когато няма отворени сметки и активни поръчки. Историята остава запазена.')
-        confirmed = st.checkbox('Потвърждавам освобождаването на стаята',key=f'checkout_empty_{stay_id}')
-        if st.button('✅ Освободи стаята',disabled=not confirmed,key=f'checkout_stay_{stay_id}'):
-            conn=get_connection();cur=conn.cursor()
-            try:
-                cur.execute('SELECT id FROM hotel_stays WHERE id=%s AND ended_at IS NULL FOR UPDATE',(stay_id,))
-                if not cur.fetchone():raise ValueError('Престоят вече е приключен.')
-                cur.execute("SELECT COUNT(*) FROM room_charges WHERE room_id=%s AND charge_status='OPEN'",(stay[1],))
-                if cur.fetchone()[0]:raise ValueError('Има отворена сметка. Финализирай я от „Сметки по стаи“.')
-                cur.execute("SELECT COUNT(*) FROM room_service_orders WHERE stay_id=%s AND order_status NOT IN ('COMPLETED','CANCELLED')",(stay_id,))
-                if cur.fetchone()[0]:raise ValueError('Има активни поръчки.')
-                cur.execute('UPDATE hotel_stays SET ended_at=now() WHERE id=%s',(stay_id,))
-                conn.commit();st.success('Стаята е освободена.');st.rerun(scope='fragment')
-            except Exception as e:conn.rollback();st.error(str(e))
-            finally:cur.close();conn.close()
+    st.caption('Престоят се освобождава автоматично след финализиране на цялата сметка. При липсващ минибар стаята чака дозареждане от Admin.')
 
 def get_room_id(number):
     conn=get_connection();cur=conn.cursor()
@@ -1551,6 +1532,8 @@ def sync_minibar_charges():
 
 @st.fragment(run_every="30s")
 def reception_live_dashboard():
+    from hotel_alerts import bell
+    bell('RECEPTION')
 
     # =====================================
     # МЯСТО ЗА КАМБАНКАТА
