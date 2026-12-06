@@ -243,7 +243,7 @@ with spa_col:
                     st.info('Няма процедури в тази категория.')
                     st.stop()
                 selected_id=st.selectbox('Избери масаж',[row[0] for row in selected_catalog],
-                    format_func=lambda i:next(f'{name} · {mins} мин · €{float(price):.2f}' for sid,name,mins,price in catalog if sid==i))
+                    format_func=lambda i:next(f'{name} · {mins} мин · €{float(price):.2f}' for sid,name,mins,price,category,description in catalog if sid==i))
                 chosen=next(row for row in catalog if row[0]==selected_id)
                 if chosen[5]:
                     with st.expander('ℹ️ Описание на процедурата'):
