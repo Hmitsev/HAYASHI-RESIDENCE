@@ -1,4 +1,6 @@
 import streamlit as st
+import base64
+from pathlib import Path
 from database.db import get_connection
 if "spa_request_success" not in st.session_state:
     st.session_state.spa_request_success = False
@@ -124,6 +126,23 @@ SPA_SERVICE_NAME = t["relaxing_massage"]
 SPA_SERVICE_PRICE = 50
 SPA_CURRENCY = "€"
 # =====================================
+# SPA CLIENT FULLSCREEN BACKGROUND
+# =====================================
+spa_photo = Path('assets') / 'клиент.спа.jpg'
+if spa_photo.is_file():
+    spa_encoded = base64.b64encode(spa_photo.read_bytes()).decode('ascii')
+    st.markdown(f"""<style>
+    .stApp {{background:linear-gradient(rgba(3,5,9,.50),rgba(3,5,9,.72)),
+        url('data:image/jpeg;base64,{spa_encoded}') center center / cover fixed no-repeat;
+        background-color:#080b10;color:#F5E6C8;}}
+    [data-testid="stVerticalBlockBorderWrapper"] {{background:rgba(9,13,20,.78);
+        border:1px solid rgba(212,175,55,.38);border-radius:15px;}}
+    h1,h2,h3,p,label {{color:#F5E6C8;}}
+    @media(max-width:768px) {{.stApp {{background-attachment:scroll;background-size:cover;}}}}
+    </style>""",unsafe_allow_html=True)
+else:
+    st.warning('Липсва фонът assets/клиент.спа.jpg')
+# =====================================
 # НАВИГАЦИЯ
 # =====================================
 
@@ -136,19 +155,6 @@ with nav_col1:
     ):
         st.switch_page("app.py")
 
-# =====================================
-# SPA БАНЕР
-# =====================================
-
-try:
-
-    st.image(
-        "assets/Designer (18).png",
-        use_container_width=True
-    )
-
-except Exception:
-    pass
 # =====================================
 # УСПЕШНО ИЗПРАТЕНА ЗАЯВКА
 # =====================================
