@@ -218,6 +218,8 @@ try:
 except Exception as error:
     current_stay_id, room_service_gift = None, False
     st.warning(f'Не може да се провери пакетът за стаята: {error}')
+if current_stay_id is None:
+    st.warning('Няма активно настаняване за тази стая. Рецепцията трябва да отвори нов престой, преди да се изпрати поръчка.')
 if room_service_gift:
     st.success('🎁 Room Service комплимент. За плащане: €0.00. Стандартните цени се запазват за отчетите.')
 
@@ -234,6 +236,37 @@ except Exception:
 
 def is_gift_item(item_id):
     return room_service_gift or (int(item_id)==1 and _breakfast_gift) or (int(item_id)==2 and _dinner_gift)
+
+# Complimentary quantity limits are configurable in Neon and scoped to this stay/day.
+_gift_caps = {}
+_gift_used = {}
+_gift_error = None
+if current_stay_id is not None and (_breakfast_gift or _dinner_gift):
+    from database.db import get_connection
+    try:
+        _conn = get_connection(); _cur = _conn.cursor()
+        try:
+            _cur.execute("""SELECT service,item_id,max_qty_per_stay_day FROM hotel_compliment_limits
+                            WHERE service IN ('BREAKFAST','DINNER')""")
+            _gift_caps = {int(i):int(cap) for _,i,cap in _cur.fetchall()}
+            _cur.execute("""SELECT i.item_id,COALESCE(SUM(i.quantity),0) FROM room_service_order_items i
+               JOIN room_service_orders o ON o.id=i.order_id
+               WHERE o.stay_id=%s AND (o.created_at AT TIME ZONE 'Europe/Sofia')::date=%s
+                 AND o.order_status <> 'CANCELLED' AND i.complimentary=TRUE
+               GROUP BY i.item_id""",(current_stay_id,_today))
+            _gift_used={int(i):int(q) for i,q in _cur.fetchall()}
+        finally:_cur.close();_conn.close()
+    except Exception as error:
+        _gift_error=str(error)
+        st.error(f'Лимитите на комплиментите не могат да се проверят: {error}')
+
+def gift_remaining(item_id):
+    if not is_gift_item(item_id) or room_service_gift:
+        return None
+    return max(0,_gift_caps.get(int(item_id),0)-_gift_used.get(int(item_id),0))
+
+def cart_qty(item_id):
+    return sum(int(i['id'])==int(item_id) for i in st.session_state.cart)
 
 # =====================================
 # КАРТА С НОМЕРА НА СТАЯТА
@@ -397,10 +430,12 @@ demo_items = {
     ]
 }
 
-items = demo_items.get(
-    selected_category,
-    []
-)
+items = demo_items.get(selected_category, [])
+if not room_service_gift and (_breakfast_gift or _dinner_gift):
+    _allowed = ({1} if _breakfast_gift else set()) | ({2} if _dinner_gift else set())
+    items = [item for item in items if int(item[0]) in _allowed]
+    st.info('🎁 За този ден са показани само включените в комплимента ястия. Поръчката се изпраща нормално до кухнята.')
+
 
 # =====================================
 # СНИМКИ НА ROOM SERVICE АРТИКУЛИТЕ
@@ -682,7 +717,12 @@ else:
                     unsafe_allow_html=True
                 )
 
-            if st.button(t["Add"], key=f"Add_{item_id}"):
+            _remaining = gift_remaining(item_id)
+            if _remaining is not None:
+                st.caption(f'Остават {_remaining} комплиментни бр. за днес')
+            if st.button(t["Add"], key=f"Add_{item_id}",
+                         disabled=(_gift_error is not None and is_gift_item(item_id)) or
+                                  (_remaining is not None and cart_qty(item_id)>=_remaining)):
 
                 saved_comment = st.session_state.get(
                     f"saved_note_{item_id}_{item_index}",
@@ -887,7 +927,7 @@ with send_col:
         key="send_room_service_order",
         type="primary",
         use_container_width=True,
-        disabled=current_stay_id is None
+        disabled=(current_stay_id is None or not st.session_state.cart)
     ):
         try:
             order_id = create_room_service_order(
