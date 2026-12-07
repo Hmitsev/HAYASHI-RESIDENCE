@@ -171,7 +171,7 @@ with nav_col1:
 ROOM_SERVICE_BANNER_CANDIDATES = [
     "image.png",
     "room_service_banner.png",
-    "Screenshot 2026-09-09 025759.png",
+    "Screenshot 2026-09-09 025759.jpg",
     "room_service.png",
     "Room Service.png",
     "room_service_banner.jpg",
