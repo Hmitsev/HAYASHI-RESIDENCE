@@ -56,7 +56,7 @@ from hotel_alerts import bell
 bell('SPA')
 if st.button('🚪 Изход'):
     st.session_state.spa_staff_auth=False;st.rerun()
-tab_calendar,tab_requests,tab_relax,tab_archive,tab_bills=st.tabs(['📅 Масажи · календар','📋 SPA заявки','🧘 Релакс и фитнес','✅ Приключени','🧾 Сметки по стаи'])
+tab_calendar,tab_requests,tab_relax,tab_archive,tab_bills=st.tabs(['📅 Масажи · календар','📋 SPA заявки','🧘 Релакс и фитнес','✅ Приключени','🧾 Напускане Сметка по стаи'])
 with tab_calendar:
     day=st.date_input('Избери ден',date.today(),key='spa_staff_calendar_day')
     try:
