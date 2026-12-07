@@ -1618,7 +1618,7 @@ def reception_live_dashboard():
         SERVICE_VIEW: (
             f"🔧 Обслужване ({new_service_count})"
         ),
-        ROOM_BILLS_VIEW: "🧾 Сметки по стаи",
+        ROOM_BILLS_VIEW: "🧾 финализирай Сметка по стаи",
         COMPLETED_VIEW: "📜 Приключени"
     }
     
