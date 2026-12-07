@@ -1,7 +1,7 @@
 import streamlit as st
 import base64
 from pathlib import Path
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 from database.db import get_connection
 from spa_calendar import services, slots, book_massage, reserve_relax_day
@@ -176,11 +176,63 @@ if spa_photo.is_file():
     </style>""",unsafe_allow_html=True)
 else:
     st.warning('Липсва фонът assets/клиент.спа.jpg')
+# Малък премиум стил за превключвателите.
+st.markdown("""<style>
+[data-testid="stSegmentedControl"] button {border-radius:12px!important; padding:0.32rem 0.72rem!important;
+  border:1px solid rgba(212,175,55,.45)!important; background:rgba(18,20,23,.86)!important;
+  color:#f5e6c8!important; font-weight:600!important;}
+[data-testid="stSegmentedControl"] button[aria-checked="true"],
+[data-testid="stSegmentedControl"] button[aria-pressed="true"] {
+  background:linear-gradient(120deg,#76552b,#b18b55)!important;color:white!important;}
+</style>""",unsafe_allow_html=True)
+
+# Дните за резервация се извеждат от действителния престой, а не от комплиментите.
+# При непозната схема не показваме произволен пълен календар.
+def stay_booking_days(room):
+    conn = get_connection(); cur = conn.cursor()
+    try:
+        cur.execute("""SELECT column_name FROM information_schema.columns
+            WHERE table_schema=current_schema() AND table_name='hotel_stays'""")
+        cols = {r[0] for r in cur.fetchall()}
+        start_col = next((c for c in ('check_in_date','arrival_date','start_date','started_at') if c in cols),None)
+        end_col = next((c for c in ('planned_checkout_date','planned_check_out','checkout_date',
+                   'check_out_date','departure_date','end_date','expected_checkout','expected_checkout_date') if c in cols),None)
+        if not start_col or not end_col:
+            return [], 'Няма достъпни начална и крайна дата на планирания престой.'
+        cur.execute(f"""SELECT s.{start_col}::date,s.{end_col}::date FROM hotel_stays s
+            JOIN hotel_rooms r ON r.id=s.room_id
+            WHERE r.room_number=%s::text AND s.ended_at IS NULL
+            ORDER BY s.id DESC LIMIT 1""",(str(room),))
+        row=cur.fetchone()
+        if not row or not row[0] or not row[1]:
+            return [], 'Рецепцията трябва да зададе периода на престоя.'
+        begin,end=row
+        if end<begin or (end-begin).days>366:
+            return [], 'Невалиден период на престоя.'
+        today=datetime.now(ZoneInfo('Europe/Sofia')).date()
+        return [begin+timedelta(days=i) for i in range((end-begin).days+1)
+                if begin+timedelta(days=i)>=today],None
+    except Exception as exc:
+        return [],f'Не може да се зареди периодът на престоя: {exc}'
+    finally:
+        cur.close();conn.close()
+
+def stay_day_selector(label,room,key):
+    options,error=stay_booking_days(room)
+    if error:
+        st.warning(error)
+    if not options:
+        return None
+    # Запазваме избора само докато датата остава в периода.
+    if st.session_state.get(key) not in options:
+        st.session_state[key]=options[0]
+    return st.selectbox(label,options,format_func=lambda d:d.strftime('%d.%m.%Y'),key=key)
+
 # =====================================
 # НАВИГАЦИЯ
 # =====================================
 
-nav_col1, nav_col2 = st.columns([1, 5])
+nav_col1, nav_col2 = st.columns([1, 2])
 
 with nav_col1:
     if st.button(
@@ -273,8 +325,9 @@ spa_col, fitness_col = st.columns(2, gap="medium")
 with spa_col:
     with st.container(border=True):
         st.subheader('💆 SPA · Масажи и релакс зона')
-        tab_massage, tab_relax = st.tabs(['💆 Масаж','🧘 Релакс зона'])
-        with tab_massage:
+        spa_mode=st.segmented_control('SPA услуга',['🧘 Релакс зона','💆 Масажи'],
+            default='🧘 Релакс зона',key='spa_mode',label_visibility='collapsed')
+        if spa_mode=='💆 Масажи':
             try:
                 catalog=services()
             except Exception as error:
@@ -285,7 +338,7 @@ with spa_col:
             else:
                 categories=['Тяло','Лице','Премиум ритуали']
                 categories += sorted({row[4] for row in catalog if row[4] not in categories})
-                category=st.radio('Категория',categories,horizontal=True,key='spa_category')
+                category=st.segmented_control('Категория',categories,default=categories[0],key='spa_category')
                 selected_catalog=[row for row in catalog if row[4]==category]
                 if not selected_catalog:
                     st.info('Няма процедури в тази категория.')
@@ -296,37 +349,38 @@ with spa_col:
                 if chosen[5]:
                     with st.expander('ℹ️ Описание на процедурата'):
                         st.write(chosen[5])
-                visit_date=st.date_input('Ден за масаж',min_value=date.today(),key='spa_massage_date')
-                try:
-                    availability=slots(visit_date,chosen[2])
-                except Exception as error:
-                    st.error(f'Заетостта не може да се зареди: {error}')
-                    availability=[]
-                st.caption('🟢 Свободен · 🔴 Зает. Резервациите се проверяват отново при запис.')
-                selected_time=None
-                for index in range(0,len(availability),4):
-                    cols=st.columns(4)
-                    for col,(begin,finish,free) in zip(cols,availability[index:index+4]):
-                        if free:
-                            if col.button('🟢 '+begin.strftime('%H:%M'),key=f'spa_slot_{visit_date}_{begin}'):
-                                st.session_state.selected_spa_time=begin
-                                st.session_state.selected_spa_day=visit_date
-                                st.session_state.selected_spa_service=selected_id
-                        else:
-                            col.button('🔴 '+begin.strftime('%H:%M'),disabled=True,key=f'busy_spa_{visit_date}_{begin}')
-                if (st.session_state.get('selected_spa_day')==visit_date and
-                    st.session_state.get('selected_spa_service')==selected_id):
-                    selected_time=st.session_state.get('selected_spa_time')
-                if selected_time:
-                    st.success(f'Избран час: {visit_date:%d.%m.%Y} · {selected_time:%H:%M}')
-                    message=st.text_area('Коментар (незадължителен)',key='spa_booking_note')
-                    if st.button('✅ Изпрати резервация за масаж',type='primary',key='spa_book_confirm'):
-                        try:
-                            booking=book_massage(room_number,selected_id,visit_date,selected_time,message)
-                            st.session_state.pop('selected_spa_time',None)
-                            st.success(f'Заявка №{booking} е записана. Очаква потвърждение от SPA.')
-                        except Exception as error:
-                            st.error(f'Часът не е записан: {error}. Обнови свободните часове.')
+                with st.expander('🗓️ Избери дата и свободен час',expanded=False):
+                    visit_date=st.date_input('Ден за масаж',min_value=date.today(),key='spa_massage_date')
+                    try:
+                        availability=slots(visit_date,chosen[2])
+                    except Exception as error:
+                        st.error(f'Заетостта не може да се зареди: {error}')
+                        availability=[]
+                    st.caption('🟢 Свободен · 🔴 Зает. Резервациите се проверяват отново при запис.')
+                    selected_time=None
+                    for index in range(0,len(availability),4):
+                        cols=st.columns(4)
+                        for col,(begin,finish,free) in zip(cols,availability[index:index+4]):
+                            if free:
+                                if col.button('🟢 '+begin.strftime('%H:%M'),key=f'spa_slot_{visit_date}_{begin}'):
+                                    st.session_state.selected_spa_time=begin
+                                    st.session_state.selected_spa_day=visit_date
+                                    st.session_state.selected_spa_service=selected_id
+                            else:
+                                col.button('🔴 '+begin.strftime('%H:%M'),disabled=True,key=f'busy_spa_{visit_date}_{begin}')
+                    if (st.session_state.get('selected_spa_day')==visit_date and
+                        st.session_state.get('selected_spa_service')==selected_id):
+                        selected_time=st.session_state.get('selected_spa_time')
+                    if selected_time:
+                        st.success(f'Избран час: {visit_date:%d.%m.%Y} · {selected_time:%H:%M}')
+                        message=st.text_area('Коментар (незадължителен)',key='spa_booking_note')
+                        if st.button('✅ Изпрати резервация за масаж',type='primary',key='spa_book_confirm'):
+                            try:
+                                booking=book_massage(room_number,selected_id,visit_date,selected_time,message)
+                                st.session_state.pop('selected_spa_time',None)
+                                st.success(f'Заявка №{booking} е записана. Очаква потвърждение от SPA.')
+                            except Exception as error:
+                                st.error(f'Часът не е записан: {error}. Обнови свободните часове.')
             with st.expander('👥 Масаж за повече хора · отделни часове'):
                 from spa_group_booking import book_group_massage
                 people=st.number_input('Брой хора за масаж',min_value=2,max_value=6,value=2,step=1,key='massage_people')
@@ -354,7 +408,7 @@ with spa_col:
                             ids=book_group_massage(room_number,selections)
                             st.success(f'Записани са {len(ids)} отделни масажа. Група #{ids[0]}.')
                         except Exception as error:st.error(f'Резервациите не са записани: {error}')
-        with tab_relax:
+        if spa_mode=='🧘 Релакс зона':
             st.subheader('🧘 Релакс зона')
             stay=stay_for_room(room_number)
             days=sorted(set(included_days(stay[0],'RELAX') + included_days(stay[0],'SPA'))) if stay else []
@@ -362,10 +416,10 @@ with spa_col:
                 st.success('🎁 Комплимент от HAYASHI RESIDENCE! Заповядайте в релакс зоната в посочените дни: '+', '.join(d.strftime('%d.%m.%Y') for d in days))
             else:
                 st.info('Релакс зона · €40.00 на човек за ден.')
-            day=st.date_input('Ден за посещение',min_value=date.today(),key='relax_visit_day')
+            day=stay_day_selector('Ден за посещение',room_number,'relax_visit_day')
             complimentary=day in days
-            st.caption('🎁 Включено в престоя · €0.00' if complimentary else 'Цена за избрания ден: €40.00')
-            if st.button('✅ Потвърди релакс посещение',key='relax_visit_confirm'):
+            st.caption('🎁 Включено в престоя · €0.00' if complimentary else 'Цена за избрания ден: €40.00') if day else None
+            if st.button('✅ Потвърди релакс посещение',key='relax_visit_confirm',disabled=day is None):
                 try:
                     amount,gift=day_visit(room_number,'RELAX',day)
                     st.success(f'Посещението е записано. За плащане: €{amount:.2f}.')
@@ -379,9 +433,9 @@ with fitness_col:
             st.success('🎁 Комплимент от HAYASHI RESIDENCE! Можете да посетите фитнеса в посочените дни: '+', '.join(d.strftime('%d.%m.%Y') for d in days))
         else:
             st.info('Фитнес · €10.00 на човек за ден.')
-        day=st.date_input('Ден за фитнес',min_value=date.today(),key='fitness_visit_day')
-        st.caption('🎁 Включено в престоя · €0.00' if day in days else 'Цена за избрания ден: €10.00')
-        if st.button('✅ Потвърди фитнес посещение',key='fitness_visit_confirm',type='primary',use_container_width=True):
+        day=stay_day_selector('Ден за фитнес',room_number,'fitness_visit_day')
+        st.caption('🎁 Включено в престоя · €0.00' if day in days else 'Цена за избрания ден: €10.00') if day else None
+        if st.button('✅ Потвърди фитнес посещение',key='fitness_visit_confirm',type='primary',use_container_width=True,disabled=day is None):
             try:
                 amount,gift=day_visit(room_number,'FITNESS',day)
                 st.success(f'Посещението е записано. За плащане: €{amount:.2f}.')
