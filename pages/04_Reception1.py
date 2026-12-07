@@ -1618,7 +1618,7 @@ def reception_live_dashboard():
         SERVICE_VIEW: (
             f"🔧 Обслужване ({new_service_count})"
         ),
-        ROOM_BILLS_VIEW: "🧾 финализирай Сметка по стаи",
+        ROOM_BILLS_VIEW: "🧾 Напускане Сметка по Стаи",
         COMPLETED_VIEW: "📜 Приключени"
     }
     
@@ -1870,32 +1870,6 @@ def reception_live_dashboard():
                 "Няма отворени сметки по стаи."
             )
         else:
-            total_open_value = sum(
-                room_bill["grand_total"]
-                for room_bill in room_bills.values()
-            )
-    
-            metric_col1, metric_col2 = st.columns(2)
-    
-            with metric_col1:
-                st.metric(
-                    "Стаи с отворена сметка",
-                    len(room_bills)
-                )
-    
-            with metric_col2:
-                st.metric(
-                    "Обща стойност",
-                    f"€ {total_open_value:.2f}"
-                )
-    
-            st.caption(
-                "Тук се събират всички платими услуги "
-                "и поръчки, натрупани по стаи."
-            )
-    
-            st.divider()
-    
             for room_id, room_bill in room_bills.items():
     
                 room_number = room_bill["room_number"]
