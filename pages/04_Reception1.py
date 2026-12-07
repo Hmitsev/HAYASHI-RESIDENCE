@@ -1536,18 +1536,6 @@ def reception_live_dashboard():
     bell('RECEPTION')
 
     # =====================================
-    # МЯСТО ЗА КАМБАНКАТА
-    # =====================================
-
-    bell_space, bell_col = st.columns(
-        [7, 1],
-        vertical_alignment="center"
-    )
-
-    with bell_col:
-        notification_bell_placeholder = st.empty()
-
-    # =====================================
     # ЗАРЕЖДАНЕ НА ИЗВЕСТИЯТА
     # =====================================
 
@@ -1595,28 +1583,6 @@ def reception_live_dashboard():
         + new_spa_count
         + new_service_count
     )
-
-    # =====================================
-    # АНИМИРАНА КАМБАНКА С БРОЙ
-    # =====================================
-
-    if total_new_notifications > 0:
-        notification_bell_placeholder.markdown(
-            f"""
-            <div class="notification-bell-wrapper">
-                <div class="notification-bell">
-                    🔔
-                    <span class="notification-count">
-                        {total_new_notifications}
-                    </span>
-                </div>
-            </div>
-            """,
-            unsafe_allow_html=True
-        )
-
-    else:
-        notification_bell_placeholder.empty()
 
     # =====================================
     # ПОСТОЯННИ ВЪТРЕШНИ ИМЕНА НА ИЗГЛЕДИТЕ
