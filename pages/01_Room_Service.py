@@ -214,11 +214,27 @@ if st.session_state.get("room_number") != room_number:
 
 # Room Service entitlement is stored per active stay, never per room forever.
 try:
-    from guest_stays import entitlements
-    current_stay_id, _, room_service_gift = entitlements(room_number)
+    from guest_stays import active_stay
+    from database.db import get_connection
+    _active_stay = active_stay(room_number)
+    current_stay_id = _active_stay[0] if _active_stay else None
+    room_service_gift = False
+    if current_stay_id is not None:
+        _conn = get_connection()
+        _cur = _conn.cursor()
+        try:
+            _cur.execute(
+                "SELECT is_complimentary FROM stay_room_service_policy WHERE stay_id=%s",
+                (current_stay_id,),
+            )
+            _policy = _cur.fetchone()
+            room_service_gift = bool(_policy and _policy[0])
+        finally:
+            _cur.close()
+            _conn.close()
 except Exception as error:
-    current_stay_id, room_service_gift = None, False
-    st.warning(f'Не може да се провери пакетът за стаята: {error}')
+    st.error(f'Не може да се провери активният престой: {error}')
+    st.stop()
 if current_stay_id is None:
     st.warning('Няма активно настаняване за тази стая. Рецепцията трябва да отвори нов престой, преди да се изпрати поръчка.')
 if room_service_gift:
@@ -226,12 +242,26 @@ if room_service_gift:
 
 # Breakfast and dinner entitlements are separate from the full-stay Room Service gift.
 try:
-    from hotel_extras import included_days
     from datetime import datetime
     from zoneinfo import ZoneInfo
-    _today=datetime.now(ZoneInfo('Europe/Sofia')).date()
-    _breakfast_gift=bool(current_stay_id and _today in included_days(current_stay_id,'BREAKFAST'))
-    _dinner_gift=bool(current_stay_id and _today in included_days(current_stay_id,'DINNER'))
+    _today = datetime.now(ZoneInfo('Europe/Sofia')).date()
+    _breakfast_gift = _dinner_gift = False
+    if current_stay_id is not None:
+        _conn = get_connection()
+        _cur = _conn.cursor()
+        try:
+            _cur.execute(
+                """SELECT service FROM stay_compliments
+                   WHERE stay_id=%s AND service_date=%s
+                     AND service IN ('BREAKFAST','DINNER')""",
+                (current_stay_id, _today),
+            )
+            _included = {row[0] for row in _cur.fetchall()}
+            _breakfast_gift = 'BREAKFAST' in _included
+            _dinner_gift = 'DINNER' in _included
+        finally:
+            _cur.close()
+            _conn.close()
 except Exception as error:
     _breakfast_gift=_dinner_gift=False
     st.error(f"Комплиментите не могат да се проверят: {error}")
@@ -734,6 +764,10 @@ else:
                 st.caption(f'Остават {_remaining} комплиментни бр. за днес')
             _gift_qty = 1
             if is_gift_item(item_id):
+                _quantity_key = f"gift_quantity_{item_id}"
+                _max_quantity = max(1, _remaining) if _remaining is not None else 20
+                if st.session_state.get(_quantity_key, 1) > _max_quantity:
+                    st.session_state[_quantity_key] = _max_quantity
                 _gift_qty = st.number_input(
                     "Количество", min_value=1,
                     max_value=max(1, _remaining) if _remaining is not None else 20,
