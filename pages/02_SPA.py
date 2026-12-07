@@ -241,6 +241,13 @@ with nav_col1:
     ):
         st.switch_page("app.py")
 
+with nav_col2:
+    st.link_button(
+        "🗓️ SPA резервационен календар ↗",
+        "https://book.shimawellness.bg/reservations/start?site=1",
+        use_container_width=True,
+    )
+
 # =====================================
 # УСПЕШНО ИЗПРАТЕНА ЗАЯВКА
 # =====================================
