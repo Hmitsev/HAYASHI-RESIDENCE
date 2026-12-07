@@ -395,7 +395,7 @@ with st.expander('🧊 Мини бар · продукти и заявка',expa
                 with st.container(border=True):
                     st.write(f'**{name}** · €{price:.2f} · налични {stock} бр.')
                     qty=st.number_input('Количество',min_value=1,max_value=int(stock),value=1,key=f'mb_qty_{product_id}')
-                    if st.button('🧺 Избери',key=f'mb_choose_{product_id}'):
+                    if st.button('Избери',key=f'mb_choose_{product_id}'):
                         st.session_state.mb_pending=(product_id,name,int(qty),float(price))
             pending=st.session_state.get('mb_pending')
             if pending:
