@@ -1,7 +1,8 @@
 import streamlit as st
 import base64
 from pathlib import Path
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 from database.db import get_connection
 from spa_calendar import services, slots, book_massage, reserve_relax_day
 from hotel_extras import stay_for_room, included_days, DAY_PRICES
@@ -14,10 +15,9 @@ from translations import get_translations
 # НОМЕР НА СТАЯТА
 # =====================================
 
-room_number = st.session_state.get(
-    "room_number",
-    204
-)
+room_number = str(st.query_params.get("room", st.session_state.get("room_number", 204)))
+if str(st.session_state.get("room_number", "")) != room_number:
+    st.session_state.room_number = room_number
 
 
 # =====================================
@@ -222,6 +222,52 @@ if st.session_state.fitness_request_success is not None:
                 f"✅ Fitness request #{st.session_state.fitness_request_success} submitted. "
                 "Our team will contact you."))
     st.session_state.fitness_request_success = None
+
+# Refresh day-specific complimentary access without reloading the whole page
+# unless Reception changed an entitlement, a stay, or the Sofia calendar day.
+def _spa_entitlement_snapshot():
+    today = datetime.now(ZoneInfo("Europe/Sofia")).date()
+    conn = get_connection()
+    cur = conn.cursor()
+    try:
+        cur.execute("""SELECT s.id FROM hotel_stays s
+            JOIN hotel_rooms r ON r.id=s.room_id
+            WHERE r.room_number=%s::text AND s.ended_at IS NULL""",(room_number,))
+        row = cur.fetchone()
+        stay_id = row[0] if row else None
+        records = []
+        if stay_id is not None:
+            cur.execute("""SELECT service,service_date FROM stay_compliments
+                WHERE stay_id=%s AND service IN ('SPA','RELAX','FITNESS')
+                ORDER BY service,service_date""",(stay_id,))
+            records = cur.fetchall()
+        return (today,stay_id,tuple(records))
+    finally:
+        cur.close()
+        conn.close()
+
+_spa_snapshot_key = f"spa_entitlement_snapshot_{room_number}"
+try:
+    if _spa_snapshot_key not in st.session_state:
+        st.session_state[_spa_snapshot_key] = _spa_entitlement_snapshot()
+except Exception as error:
+    st.warning(f"Пакетът не може да бъде проверен: {error}")
+
+@st.fragment(run_every="60s")
+def _watch_spa_entitlements():
+    try:
+        fresh = _spa_entitlement_snapshot()
+        old = st.session_state.get(_spa_snapshot_key)
+        if old is None:
+            st.session_state[_spa_snapshot_key] = fresh
+        elif fresh != old:
+            st.session_state[_spa_snapshot_key] = fresh
+            # Preserve selected dates and visitor counts. Only entitlement display refreshes.
+            st.rerun()
+    except Exception as error:
+        st.caption(f"Неуспешна проверка на комплиментите: {error}")
+
+_watch_spa_entitlements()
 
 spa_col, fitness_col = st.columns(2, gap="medium")
 with spa_col:
