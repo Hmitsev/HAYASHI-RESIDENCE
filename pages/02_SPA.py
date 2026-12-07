@@ -7,7 +7,7 @@ from database.db import get_connection
 from spa_calendar import services, slots, book_massage, reserve_relax_day
 from hotel_extras import stay_for_room, included_days, DAY_PRICES
 from day_visit_multi import day_visit
-if "spa_request_success" not in st.session_state:
+if "spa_request_success"not in st.session_state:
     st.session_state.spa_request_success = False
 from translations import get_translations    
 
@@ -137,20 +137,19 @@ def create_fitness_request(room_number, guest_message):
 
 st.set_page_config(
     page_title="СПА и Фитнес",
-    page_icon="🧘🏻‍♀️",
     layout="wide"
 )
-if "lang" not in st.session_state:
+if "lang"not in st.session_state:
     st.session_state.lang = "bg"
 
 t = get_translations()
-if "spa_request_success" not in st.session_state:
+if "spa_request_success"not in st.session_state:
     st.session_state.spa_request_success = False
 
-if "spa_success_service_name" not in st.session_state:
+if "spa_success_service_name"not in st.session_state:
     st.session_state.spa_success_service_name = ""
 
-if "spa_success_service_price" not in st.session_state:
+if "spa_success_service_price"not in st.session_state:
     st.session_state.spa_success_service_price = 0
 # =====================================
 # SPA УСЛУГА
@@ -243,7 +242,7 @@ with nav_col1:
 
 with nav_col2:
     st.link_button(
-        "🗓️ SPA резервационен календар ↗",
+        "🗓️SPA резервационен календар ",
         "https://book.shimawellness.bg/reservations/start?site=1",
         use_container_width=True,
     )
@@ -256,15 +255,15 @@ if st.session_state.spa_request_success:
 
     st.success(
         f"""
-✅ {t["request_success"]}
+ {t["request_success"]}
 
-🧘🏻‍♀️ Услуга: {SPA_SERVICE_NAME}
+ Услуга: {SPA_SERVICE_NAME}
 
-💶 Цена: {SPA_SERVICE_PRICE} €
+ Цена: {SPA_SERVICE_PRICE} €
 
-📞 Рецепцията ще се свърже с Вас за потвърждение.
+ Рецепцията ще се свърже с Вас за потвърждение.
 
-🏨 След потвърждение сумата ще бъде добавена към сметката на Вашата стая.
+ След потвърждение сумата ще бъде добавена към сметката на Вашата стая.
 """
     )
 
@@ -272,13 +271,13 @@ if st.session_state.spa_request_success:
 # =====================================
 # СПА И ФИТНЕС - ДВЕ КАРТИ ЕДНА ДО ДРУГА
 # =====================================
-if "fitness_request_success" not in st.session_state:
+if "fitness_request_success"not in st.session_state:
     st.session_state.fitness_request_success = None
 if st.session_state.fitness_request_success is not None:
-    st.success((f"✅ Фитнес заявка №{st.session_state.fitness_request_success} е изпратена. "
+    st.success((f"Фитнес заявка №{st.session_state.fitness_request_success} е изпратена. "
                 "Екипът ще се свърже с Вас."
-                if st.session_state.lang == "bg" else
-                f"✅ Fitness request #{st.session_state.fitness_request_success} submitted. "
+                if st.session_state.lang == "bg"else
+                f"Fitness request #{st.session_state.fitness_request_success} submitted. "
                 "Our team will contact you."))
     st.session_state.fitness_request_success = None
 
@@ -331,10 +330,10 @@ _watch_spa_entitlements()
 spa_col, fitness_col = st.columns(2, gap="medium")
 with spa_col:
     with st.container(border=True):
-        st.subheader('💆 SPA · Масажи и релакс зона')
-        spa_mode=st.segmented_control('SPA услуга',['🧘 Релакс зона','💆 Масажи'],
-            default='🧘 Релакс зона',key='spa_mode',label_visibility='collapsed')
-        if spa_mode=='💆 Масажи':
+        st.subheader('SPA · Масажи и релакс зона')
+        spa_mode=st.segmented_control('SPA услуга',['Релакс зона','Масажи'],
+            default='Релакс зона',key='spa_mode',label_visibility='collapsed')
+        if spa_mode=='Масажи':
             try:
                 catalog=services()
             except Exception as error:
@@ -351,44 +350,44 @@ with spa_col:
                     st.info('Няма процедури в тази категория.')
                     st.stop()
                 selected_id=st.selectbox('Избери масаж',[row[0] for row in selected_catalog],
-                    format_func=lambda i:next(f'{name} · {mins} мин · €{float(price):.2f}' for sid,name,mins,price,category,description in catalog if sid==i))
+                    format_func=lambda i:next(f'{name} · {mins} мин · €{float(price):.2f}'for sid,name,mins,price,category,description in catalog if sid==i))
                 chosen=next(row for row in catalog if row[0]==selected_id)
                 if chosen[5]:
-                    with st.expander('ℹ️ Описание на процедурата'):
+                    with st.expander('Описание на процедурата'):
                         st.write(chosen[5])
-                with st.expander('🗓️ Избери дата и свободен час',expanded=False):
+                with st.expander('Избери дата и свободен час',expanded=False):
                     visit_date=st.date_input('Ден за масаж',min_value=date.today(),key='spa_massage_date')
                     try:
                         availability=slots(visit_date,chosen[2])
                     except Exception as error:
                         st.error(f'Заетостта не може да се зареди: {error}')
                         availability=[]
-                    st.caption('🟢 Свободен · 🔴 Зает. Резервациите се проверяват отново при запис.')
+                    st.caption('Свободен / Зает. Резервациите се проверяват отново при запис.')
                     selected_time=None
                     for index in range(0,len(availability),4):
                         cols=st.columns(4)
                         for col,(begin,finish,free) in zip(cols,availability[index:index+4]):
                             if free:
-                                if col.button('🟢 '+begin.strftime('%H:%M'),key=f'spa_slot_{visit_date}_{begin}'):
+                                if col.button('Свободен · '+begin.strftime('%H:%M'),key=f'spa_slot_{visit_date}_{begin}'):
                                     st.session_state.selected_spa_time=begin
                                     st.session_state.selected_spa_day=visit_date
                                     st.session_state.selected_spa_service=selected_id
                             else:
-                                col.button('🔴 '+begin.strftime('%H:%M'),disabled=True,key=f'busy_spa_{visit_date}_{begin}')
+                                col.button('Зает · '+begin.strftime('%H:%M'),disabled=True,key=f'busy_spa_{visit_date}_{begin}')
                     if (st.session_state.get('selected_spa_day')==visit_date and
                         st.session_state.get('selected_spa_service')==selected_id):
                         selected_time=st.session_state.get('selected_spa_time')
                     if selected_time:
                         st.success(f'Избран час: {visit_date:%d.%m.%Y} · {selected_time:%H:%M}')
                         message=st.text_area('Коментар (незадължителен)',key='spa_booking_note')
-                        if st.button('✅ Изпрати резервация за масаж',type='primary',key='spa_book_confirm'):
+                        if st.button('Изпрати резервация за масаж',type='primary',key='spa_book_confirm'):
                             try:
                                 booking=book_massage(room_number,selected_id,visit_date,selected_time,message)
                                 st.session_state.pop('selected_spa_time',None)
                                 st.success(f'Заявка №{booking} е записана. Очаква потвърждение от SPA.')
                             except Exception as error:
                                 st.error(f'Часът не е записан: {error}. Обнови свободните часове.')
-            with st.expander('👥 Масаж за повече хора · отделни часове'):
+            with st.expander('Масаж за повече хора · отделни часове'):
                 from spa_group_booking import book_group_massage
                 people=st.number_input('Брой хора за масаж',min_value=2,max_value=6,value=2,step=1,key='massage_people')
                 st.caption('За всеки човек се избира самостоятелен час. Заетите часове не могат да се резервират повторно.')
@@ -397,7 +396,7 @@ with spa_col:
                     with st.container(border=True):
                         st.write(f'**Посетител {person+1}**')
                         service_id=st.selectbox('Масаж',[r[0] for r in catalog],
-                            format_func=lambda i:next(f'{r[1]} · €{r[3]:.2f}' for r in catalog if r[0]==i),key=f'group_service_{person}')
+                            format_func=lambda i:next(f'{r[1]} · €{r[3]:.2f}'for r in catalog if r[0]==i),key=f'group_service_{person}')
                         svc=next(r for r in catalog if r[0]==service_id)
                         d=st.date_input('Дата',min_value=date.today(),key=f'group_date_{person}')
                         try: options=[slot[0] for slot in slots(d,svc[2]) if slot[2]]
@@ -410,39 +409,39 @@ with spa_col:
                 if len(selections)==int(people):
                     total=sum(float(next(r[3] for r in catalog if r[0]==sid)) for sid,_,_ in selections)
                     st.info(f'Обща стойност за {people} масажа: €{total:.2f}')
-                    if st.button('✅ Резервирай всички масажи',key='group_massage_confirm'):
+                    if st.button('Резервирай всички масажи',key='group_massage_confirm'):
                         try:
                             ids=book_group_massage(room_number,selections)
                             st.success(f'Записани са {len(ids)} отделни масажа. Група #{ids[0]}.')
                         except Exception as error:st.error(f'Резервациите не са записани: {error}')
-        if spa_mode=='🧘 Релакс зона':
-            st.subheader('🧘 Релакс зона')
+        if spa_mode=='Релакс зона':
+            st.subheader('Релакс зона')
             stay=stay_for_room(room_number)
             days=sorted(set(included_days(stay[0],'RELAX') + included_days(stay[0],'SPA'))) if stay else []
             if days:
-                st.success('🎁 Комплимент от HAYASHI RESIDENCE! Заповядайте в релакс зоната в посочените дни: '+', '.join(d.strftime('%d.%m.%Y') for d in days))
+                st.success('Комплимент от HAYASHI RESIDENCE! Заповядайте в релакс зоната в посочените дни: '+', '.join(d.strftime('%d.%m.%Y') for d in days))
             else:
                 st.info('Релакс зона · €40.00 на човек за ден.')
             day=stay_day_selector('Ден за посещение',room_number,'relax_visit_day')
             complimentary=day in days
-            st.caption('🎁 Включено в престоя · €0.00' if complimentary else 'Цена за избрания ден: €40.00') if day else None
-            if st.button('✅ Потвърди релакс посещение',key='relax_visit_confirm',disabled=day is None):
+            st.caption('Включено в престоя · €0.00'if complimentary else 'Цена за избрания ден: €40.00') if day else None
+            if st.button('Потвърди релакс посещение',key='relax_visit_confirm',disabled=day is None):
                 try:
                     amount,gift=day_visit(room_number,'RELAX',day)
                     st.success(f'Посещението е записано. За плащане: €{amount:.2f}.')
                 except Exception as error:st.error(str(error))
 with fitness_col:
     with st.container(border=True):
-        st.subheader('🏋️ Фитнес')
+        st.subheader('Фитнес')
         stay=stay_for_room(room_number)
         days=included_days(stay[0],'FITNESS') if stay else []
         if days:
-            st.success('🎁 Комплимент от HAYASHI RESIDENCE! Можете да посетите фитнеса в посочените дни: '+', '.join(d.strftime('%d.%m.%Y') for d in days))
+            st.success('Комплимент от HAYASHI RESIDENCE! Можете да посетите фитнеса в посочените дни: '+', '.join(d.strftime('%d.%m.%Y') for d in days))
         else:
             st.info('Фитнес · €10.00 на човек за ден.')
         day=stay_day_selector('Ден за фитнес',room_number,'fitness_visit_day')
-        st.caption('🎁 Включено в престоя · €0.00' if day in days else 'Цена за избрания ден: €10.00') if day else None
-        if st.button('✅ Потвърди фитнес посещение',key='fitness_visit_confirm',type='primary',use_container_width=True,disabled=day is None):
+        st.caption('Включено в престоя · €0.00'if day in days else 'Цена за избрания ден: €10.00') if day else None
+        if st.button('Потвърди фитнес посещение',key='fitness_visit_confirm',type='primary',use_container_width=True,disabled=day is None):
             try:
                 amount,gift=day_visit(room_number,'FITNESS',day)
                 st.success(f'Посещението е записано. За плащане: €{amount:.2f}.')
