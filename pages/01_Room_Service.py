@@ -267,6 +267,46 @@ except Exception as error:
     st.error(f"Комплиментите не могат да се проверят: {error}")
     st.stop()
 
+# Refresh the active-day entitlements while a guest keeps this page open.
+# The first render already queries Neon; this lightweight fragment detects changes
+# made later by Reception, or the midnight change in Europe/Sofia.
+@st.fragment(run_every="60s")
+def refresh_guest_compliments():
+    try:
+        fresh_day = datetime.now(ZoneInfo("Europe/Sofia")).date()
+        fresh_stay = active_stay(room_number)
+        fresh_stay_id = fresh_stay[0] if fresh_stay else None
+        fresh_services = set()
+        fresh_room_service_gift = False
+        if fresh_stay_id is not None:
+            conn = get_connection()
+            cur = conn.cursor()
+            try:
+                cur.execute("""SELECT service FROM stay_compliments
+                    WHERE stay_id=%s AND service_date=%s
+                      AND service IN ('BREAKFAST','DINNER')""",
+                    (fresh_stay_id, fresh_day))
+                fresh_services = {row[0] for row in cur.fetchall()}
+                cur.execute("""SELECT is_complimentary FROM stay_room_service_policy
+                    WHERE stay_id=%s""", (fresh_stay_id,))
+                policy = cur.fetchone()
+                fresh_room_service_gift = bool(policy and policy[0])
+            finally:
+                cur.close()
+                conn.close()
+        if (fresh_day != _today or fresh_stay_id != current_stay_id or
+                ('BREAKFAST' in fresh_services) != _breakfast_gift or
+                ('DINNER' in fresh_services) != _dinner_gift or
+                fresh_room_service_gift != room_service_gift):
+            # Prevent an old cart from retaining yesterday's complimentary status.
+            st.session_state.cart = []
+            st.session_state.pop("main_category_selector", None)
+            st.rerun()
+    except Exception as error:
+        st.caption(f"Проверката на актуалните комплименти е неуспешна: {error}")
+
+refresh_guest_compliments()
+
 _cart_stay_key = f"{room_number}:{current_stay_id}"
 if st.session_state.get("room_service_cart_stay_key") != _cart_stay_key:
     st.session_state.cart = []
