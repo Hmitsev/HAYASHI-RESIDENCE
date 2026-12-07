@@ -204,10 +204,11 @@ else:
 # НОМЕР НА СТАЯТА
 # =====================================
 
-room_number = st.session_state.get(
-    "room_number",
-    204
-)
+room_number = str(st.query_params.get("room", st.session_state.get("room_number", 204)))
+if st.session_state.get("room_number") != room_number:
+    st.session_state.room_number = room_number
+    st.session_state.cart = []
+    st.session_state.last_order_id = None
 
 
 
@@ -221,7 +222,7 @@ except Exception as error:
 if current_stay_id is None:
     st.warning('Няма активно настаняване за тази стая. Рецепцията трябва да отвори нов престой, преди да се изпрати поръчка.')
 if room_service_gift:
-    st.success('🎁 Room Service комплимент. За плащане: €0.00. Стандартните цени се запазват за отчетите.')
+    st.success('🎁 Комплимент от HAYASHI RESIDENCE. Изберете желаните артикули и изпратете поръчката.')
 
 # Breakfast and dinner entitlements are separate from the full-stay Room Service gift.
 try:
@@ -231,8 +232,15 @@ try:
     _today=datetime.now(ZoneInfo('Europe/Sofia')).date()
     _breakfast_gift=bool(current_stay_id and _today in included_days(current_stay_id,'BREAKFAST'))
     _dinner_gift=bool(current_stay_id and _today in included_days(current_stay_id,'DINNER'))
-except Exception:
+except Exception as error:
     _breakfast_gift=_dinner_gift=False
+    st.error(f"Комплиментите не могат да се проверят: {error}")
+    st.stop()
+
+_cart_stay_key = f"{room_number}:{current_stay_id}"
+if st.session_state.get("room_service_cart_stay_key") != _cart_stay_key:
+    st.session_state.cart = []
+    st.session_state.room_service_cart_stay_key = _cart_stay_key
 
 def is_gift_item(item_id):
     return room_service_gift or (int(item_id)==1 and _breakfast_gift) or (int(item_id)==2 and _dinner_gift)
@@ -350,12 +358,10 @@ st.markdown(
 # КАТЕГОРИИ
 # =====================================
 
-categories = [
-    "Breakfast",
-    "Main Course",
-    "Desserts",
-    "Drinks"
-]
+if not room_service_gift and (_breakfast_gift or _dinner_gift):
+    categories = (["Breakfast"] if _breakfast_gift else []) + (["Main Course"] if _dinner_gift else [])
+else:
+    categories = ["Breakfast", "Main Course", "Desserts", "Drinks"]
 
 category_display = {
     "Breakfast": f"🍳 {t['breakfast']}",
@@ -375,6 +381,8 @@ category_names = [
     for category in categories
 ]
 
+if st.session_state.get("main_category_selector") not in category_names:
+    st.session_state.pop("main_category_selector", None)
 selected_display = st.segmented_control(
     "",
     category_names,
@@ -436,6 +444,10 @@ if not room_service_gift and (_breakfast_gift or _dinner_gift):
     items = [item for item in items if int(item[0]) in _allowed]
     st.info('🎁 За този ден са показани само включените в комплимента ястия. Поръчката се изпраща нормално до кухнята.')
 
+
+if _breakfast_gift or _dinner_gift:
+    included = (['🍳 Закуска'] if _breakfast_gift else []) + (['🍽️ Вечеря'] if _dinner_gift else [])
+    st.success('🎁 Комплимент от HAYASHI RESIDENCE: ' + ', '.join(included) + '. Изберете количество и натиснете „Добави“.')
 
 # =====================================
 # СНИМКИ НА ROOM SERVICE АРТИКУЛИТЕ
@@ -720,9 +732,15 @@ else:
             _remaining = gift_remaining(item_id)
             if _remaining is not None:
                 st.caption(f'Остават {_remaining} комплиментни бр. за днес')
+            _gift_qty = 1
+            if is_gift_item(item_id):
+                _gift_qty = st.number_input(
+                    "Количество", min_value=1,
+                    max_value=max(1, _remaining) if _remaining is not None else 20,
+                    value=1, step=1, key=f"gift_quantity_{item_id}")
             if st.button(t["Add"], key=f"Add_{item_id}",
                          disabled=(_gift_error is not None and is_gift_item(item_id)) or
-                                  (_remaining is not None and cart_qty(item_id)>=_remaining)):
+                                  (_remaining is not None and cart_qty(item_id) + int(_gift_qty) > _remaining)):
 
                 saved_comment = st.session_state.get(
                     f"saved_note_{item_id}_{item_index}",
@@ -736,12 +754,13 @@ else:
                         f"{item_name} - {selected_variant}"
                     )
 
-                add_to_cart(
-                    item_id=item_id,
-                    item_name=final_name,
-                    price=price,
-                    note=saved_comment
-                )
+                for _ in range(int(_gift_qty)):
+                    add_to_cart(
+                        item_id=item_id,
+                        item_name=final_name,
+                        price=price,
+                        note=saved_comment
+                    )
 
                 st.rerun()
 # =====================================
@@ -879,8 +898,10 @@ else:
             )
 
         with c4:
+            _plus_remaining = gift_remaining(data["id"])
             if st.button(
                 "➕",
+                disabled=(_plus_remaining is not None and cart_qty(data["id"]) >= _plus_remaining),
                 key=(
                     f"plus_{data['id']}_"
                     f"{data['note']}"
@@ -902,9 +923,11 @@ else:
 
         total += row_total
 
-    st.success(
-        f"За плащане: € {sum(v['qty']*v['price'] for v in grouped.values() if not is_gift_item(v['id'])):.2f}"
-    )
+    _payable = sum(v['qty'] * v['price'] for v in grouped.values() if not is_gift_item(v['id']))
+    if _payable > 0:
+        st.success(f"За плащане: € {_payable:.2f}")
+    else:
+        st.success("🎁 Комплимент · без сума за плащане")
 
     # =====================================
 # ФИНАЛНИ БУТОНИ
