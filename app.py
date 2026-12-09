@@ -397,7 +397,7 @@ def service_visible(key):
     item = guest_services.get(key, {'enabled': True, 'visible': True})
     return item['enabled'] and item['visible']
 
-visible_buttons = [key for key in ('information','room_service','spa','assistance') if service_visible('technical' if key=='assistance' else key)]
+visible_buttons = [key for key in ('information','room_service','minibar','spa','assistance') if service_visible('technical' if key=='assistance' else key)]
 columns = st.columns(len(visible_buttons), gap="small") if visible_buttons else []
 column_map = dict(zip(visible_buttons,columns))
 
@@ -411,6 +411,15 @@ if "information" in column_map:
     st.markdown('<div style="text-align:center;color:#F5D77B;font-size:15px;font-weight:600;margin-bottom:8px">' + ('Полезна информация за престоя' if st.session_state.lang=='bg' else 'Useful information for your stay') + '</div>',unsafe_allow_html=True)
     if st.button('Информация' if st.session_state.lang=='bg' else 'Information',key='hotel_information_btn',type='primary',use_container_width=True):
         open_hotel_page('pages/05_Information.py','Информация','Information')
+
+# =========================================================
+# MINIBAR
+# =========================================================
+if "minibar" in column_map:
+  with column_map["minibar"]:
+    st.markdown('<div style="text-align:center;color:#F5D77B;font-size:15px;font-weight:600;margin-bottom:8px">' + ('Поръчки и зареждане' if st.session_state.lang=='bg' else 'Orders and restocking') + '</div>',unsafe_allow_html=True)
+    if st.button('Минибар' if st.session_state.lang=='bg' else 'Minibar',key='minibar_home',type='primary',use_container_width=True):
+        open_hotel_page('pages/07_Minibar.py','Минибар','Minibar')
 
 # =========================================================
 # ROOM SERVICE
