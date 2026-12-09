@@ -388,37 +388,36 @@ st.markdown(
     unsafe_allow_html=True
 )
 
-information_column, room_service_column, spa_column, assistance_column = st.columns(
-    4,
-    gap="small"
-)
+from hotel_content import services
+try:
+    guest_services = services()
+except Exception:
+    guest_services = {}  # Preserve existing navigation if migration is pending.
+def service_visible(key):
+    item = guest_services.get(key, {'enabled': True, 'visible': True})
+    return item['enabled'] and item['visible']
+
+visible_buttons = [key for key in ('information','room_service','spa','assistance') if service_visible('technical' if key=='assistance' else key)]
+columns = st.columns(len(visible_buttons), gap="small") if visible_buttons else []
+column_map = dict(zip(visible_buttons,columns))
+
 
 
 # =========================================================
-# ИНФОРМАЦИЯ
+# HOTEL INFORMATION
 # =========================================================
-with information_column:
-    st.markdown(
-        f"""<div style="text-align:center;color:#F5D77B;font-size:15px;
-        font-weight:600;margin-bottom:8px;">
-        {"Полезна информация за престоя" if st.session_state.lang == "bg" else "Useful information for your stay"}
-        </div>""",
-        unsafe_allow_html=True,
-    )
-    if st.button(
-        "Информация" if st.session_state.lang == "bg" else "Information",
-        key="hotel_information_btn",
-        type="primary",
-        use_container_width=True,
-    ):
-        open_hotel_page("pages/05_Information.py", "Информация", "Information")
-
+if "information" in column_map:
+  with column_map["information"]:
+    st.markdown('<div style="text-align:center;color:#F5D77B;font-size:15px;font-weight:600;margin-bottom:8px">' + ('Полезна информация за престоя' if st.session_state.lang=='bg' else 'Useful information for your stay') + '</div>',unsafe_allow_html=True)
+    if st.button('Информация' if st.session_state.lang=='bg' else 'Information',key='hotel_information_btn',type='primary',use_container_width=True):
+        open_hotel_page('pages/05_Information.py','Информация','Information')
 
 # =========================================================
 # ROOM SERVICE
 # =========================================================
 
-with room_service_column:
+if "room_service" in column_map:
+  with column_map["room_service"]:
     st.markdown(
         f"""
         <div style="
@@ -451,7 +450,8 @@ with room_service_column:
 # SPA
 # =========================================================
 
-with spa_column:
+if "spa" in column_map:
+  with column_map["spa"]:
     st.markdown(
         f"""
         <div style="
@@ -483,7 +483,8 @@ with spa_column:
 # =========================================================
 # ASSISTANCE
 # =========================================================
-with assistance_column:
+if "assistance" in column_map:
+  with column_map["assistance"]:
 
     st.markdown(
         f"""
