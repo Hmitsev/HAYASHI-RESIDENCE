@@ -408,7 +408,7 @@ column_map = dict(zip(visible_buttons,columns))
 # =========================================================
 if "information" in column_map:
   with column_map["information"]:
-    st.markdown('<div style="text-align:center;color:#F5D77B;font-size:15px;font-weight:600;margin-bottom:8px">' + ('Полезна информация за престоя' if st.session_state.lang=='bg' else 'Useful information for your stay') + '</div>',unsafe_allow_html=True)
+    st.markdown('<div style="text-align:center;color:#F5D77B;font-size:15px;font-weight:600;margin-bottom:8px">' + ('Информация за престоя' if st.session_state.lang=='bg' else 'Useful information for your stay') + '</div>',unsafe_allow_html=True)
     if st.button('Информация' if st.session_state.lang=='bg' else 'Information',key='hotel_information_btn',type='primary',use_container_width=True):
         open_hotel_page('pages/05_Information.py','Информация','Information')
 
@@ -470,7 +470,7 @@ if "spa" in column_map:
             font-weight:600;
             margin-bottom:8px;
         ">
-            {"Масажи, релакс и фитнес резервации" if st.session_state.lang == "bg" else "Massage, wellness and fitness reservations"}
+            {"Pезервации" if st.session_state.lang == "bg" else "Massage, wellness and fitness reservations"}
         </div>
         """,
         unsafe_allow_html=True
