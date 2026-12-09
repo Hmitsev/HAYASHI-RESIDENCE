@@ -1132,6 +1132,8 @@ def admin_live_dashboard():
             st.error(f"Управлението на съдържанието не може да се зареди. Провери SQL миграцията: {error}")
         return
     if admin_view == MINIBAR_VIEW:
+        from minibar_restock import panel as minibar_restock_panel
+        minibar_restock_panel('ADMIN')
         st.subheader('🧺 Мини бар · продукти, цени и стаи')
         st.markdown('### 🔔 Стаи за дозареждане след освобождаване')
         turn_conn=get_connection();turn_cur=turn_conn.cursor()
