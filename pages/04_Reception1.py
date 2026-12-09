@@ -1653,6 +1653,9 @@ def reception_live_dashboard():
     # =====================================
     # ACTIVITIES ИЗГЛЕД
     # =====================================
+    if view_mode == ACTIVE_VIEW:
+        from minibar_restock import panel as minibar_restock_panel
+        minibar_restock_panel('RECEPTION')
     if view_mode == ACTIVITIES_VIEW:
         room_management_panel()
         return
