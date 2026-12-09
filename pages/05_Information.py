@@ -8,9 +8,7 @@ st.set_page_config(page_title='Hayashi Residence | Information',layout='wide',in
 if 'lang' not in st.session_state: st.session_state.lang='bg'
 bg=st.session_state.lang=='bg'
 st.markdown('''<style>.stApp{background:linear-gradient(145deg,#090d12,#1a2024 65%,#101216);color:#f5e6c8}.block-container{max-width:1050px;padding-top:1.4rem;padding-bottom:3rem}h1,h2,h3,p{color:#f5e6c8}.info-card{border:1px solid rgba(212,175,55,.42);border-radius:15px;padding:19px 21px;margin:12px 0;background:#161b1f}.info-card h3{color:#f5d77b;margin:0 0 9px}.info-card p{white-space:pre-wrap;line-height:1.6}div[data-testid="stButton"] button{border:1px solid #d4af37;color:#f5d77b;background:#171b20;border-radius:10px}</style>''',unsafe_allow_html=True)
-a,b=st.columns([5,1]);a.title('Информация за гостите' if bg else 'Guest information')
-if b.button('English' if bg else 'Български'):
-    st.session_state.lang='en' if bg else 'bg';st.rerun()
+st.title('Информация за гостите' if bg else 'Guest information')
 if st.button('Назад' if bg else 'Back'):st.switch_page('app.py')
 try:
     sv=services()
