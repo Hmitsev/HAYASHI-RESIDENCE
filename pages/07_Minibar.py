@@ -1,6 +1,38 @@
 import streamlit as st
 from minibar_restock import catalog,request
 st.set_page_config(page_title='Hayashi Residence | Minibar',layout='wide',initial_sidebar_state='collapsed')
+from pathlib import Path
+import base64
+
+# The background image is loaded from the repository assets folder.
+background_file = Path(__file__).resolve().parent.parent / "assets" / "минибар.jpg"
+if background_file.is_file():
+    background_data = base64.b64encode(background_file.read_bytes()).decode("ascii")
+    st.markdown(f"""<style>
+    .stApp {{
+        background-image:
+            linear-gradient(rgba(7, 9, 12, .73), rgba(7, 9, 12, .83)),
+            url('data:image/jpeg;base64,{background_data}');
+        background-size: cover;
+        background-position: center center;
+        background-attachment: fixed;
+        background-repeat: no-repeat;
+        background-color: #0b0d10;
+    }}
+    [data-testid="stMainBlockContainer"] {{max-width: 1080px;}}
+    [data-testid="stVerticalBlockBorderWrapper"] > div {{
+        background-color: rgba(13, 17, 23, .82);
+        border-radius: 12px;
+    }}
+    [data-testid="stMain"] h1, [data-testid="stMain"] h2,
+    [data-testid="stMain"] h3, [data-testid="stMain"] p {{
+        text-shadow: 0 1px 3px rgba(0,0,0,.65);
+    }}
+    @media (max-width: 700px) {{
+        .stApp {{background-attachment: scroll; background-position: 62% center;}}
+    }}
+    </style>""", unsafe_allow_html=True)
+
 bg=st.session_state.get('lang','bg')=='bg'
 st.title('Минибар' if bg else 'Minibar')
 if st.button('Назад' if bg else 'Back'):st.switch_page('app.py')
