@@ -1095,13 +1095,15 @@ def admin_live_dashboard():
     FINANCE_VIEW = "💶 Финанси"
     MINIBAR_VIEW = "🧺 Мини бар"
     
+    CMS_VIEW = "Управление на съдържанието"
     admin_views = [
         OVERVIEW_VIEW,
         STATISTICS_VIEW,
         STAFF_VIEW,
         ROOMS_VIEW,
         FINANCE_VIEW,
-        MINIBAR_VIEW
+        MINIBAR_VIEW,
+        CMS_VIEW
     ]
     
     if "admin_view" not in st.session_state:
@@ -1122,6 +1124,13 @@ def admin_live_dashboard():
     st.divider()
     
     
+    if admin_view == CMS_VIEW:
+        from hotel_cms_admin import render
+        try:
+            render()
+        except Exception as error:
+            st.error(f"Управлението на съдържанието не може да се зареди. Провери SQL миграцията: {error}")
+        return
     if admin_view == MINIBAR_VIEW:
         st.subheader('🧺 Мини бар · продукти, цени и стаи')
         st.markdown('### 🔔 Стаи за дозареждане след освобождаване')
