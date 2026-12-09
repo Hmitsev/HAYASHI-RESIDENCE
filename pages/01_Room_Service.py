@@ -376,45 +376,6 @@ st.markdown(
 )
 
 # =====================================
-# МИНИ БАР · ВИЗУАЛИЗАЦИЯ ПО СТАЯ
-# =====================================
-st.markdown('''<style>
-[data-testid="stExpander"] {border:1px solid #d4af37;}
-</style>''',unsafe_allow_html=True)
-with st.expander('🧊 Мини бар · продукти и заявка',expanded=False):
-    from hotel_extras import minibar_for_room, confirm_minibar
-    try:
-        stay_id, products=minibar_for_room(room_number)
-        if not stay_id:
-            st.info('Няма активно настаняване за стаята.')
-        elif not products:
-            st.info('Няма налични продукти.')
-        else:
-            for product_id,name,stock,price in products:
-                if stock<=0:continue
-                with st.container(border=True):
-                    st.write(f'**{name}** · €{price:.2f} · налични {stock} бр.')
-                    qty=st.number_input('Количество',min_value=1,max_value=int(stock),value=1,key=f'mb_qty_{product_id}')
-                    if st.button('Избери',key=f'mb_choose_{product_id}'):
-                        st.session_state.mb_pending=(product_id,name,int(qty),float(price))
-            pending=st.session_state.get('mb_pending')
-            if pending:
-                pid,name,qty,price=pending
-                st.warning(f'Моля, потвърдете, че желаете {qty} × {name} от минибара. Общо €{qty*price:.2f} ще бъде добавено към сметката на стаята.')
-                a,b=st.columns(2)
-                if a.button('✅ Потвърждавам заявката',key='mb_confirm',type='primary'):
-                    try:
-                        request_id=confirm_minibar(room_number,pid,qty)
-                        st.session_state.pop('mb_pending',None)
-                        st.success(f'Заявка №{request_id} е записана към сметката на стаята.')
-                        st.rerun()
-                    except Exception as error:st.error(str(error))
-                if b.button('Откажи',key='mb_cancel'):
-                    st.session_state.pop('mb_pending',None);st.rerun()
-    except Exception as error:st.error(f'Минибарът не може да се зареди: {error}')
-
-
-# =====================================
 # ЗАГЛАВИЕ НА МЕНЮТО + ЛОГО CASA BALA
 # =====================================
 
