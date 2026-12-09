@@ -388,10 +388,30 @@ st.markdown(
     unsafe_allow_html=True
 )
 
-room_service_column, spa_column, assistance_column = st.columns(
-    3,
-    gap="medium"
+information_column, room_service_column, spa_column, assistance_column = st.columns(
+    4,
+    gap="small"
 )
+
+
+# =========================================================
+# ИНФОРМАЦИЯ
+# =========================================================
+with information_column:
+    st.markdown(
+        f"""<div style="text-align:center;color:#F5D77B;font-size:15px;
+        font-weight:600;margin-bottom:8px;">
+        {"Полезна информация за престоя" if st.session_state.lang == "bg" else "Useful information for your stay"}
+        </div>""",
+        unsafe_allow_html=True,
+    )
+    if st.button(
+        "Информация" if st.session_state.lang == "bg" else "Information",
+        key="hotel_information_btn",
+        type="primary",
+        use_container_width=True,
+    ):
+        open_hotel_page("pages/05_Information.py", "Информация", "Information")
 
 
 # =========================================================
