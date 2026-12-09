@@ -37,7 +37,7 @@ if reception_background_path.exists():
         <style>
         .stApp {{
             background:
-                linear-gradient(rgba(3,5,9,.58), rgba(3,5,9,.68)),
+                linear-gradient(rgba(3,5,9,.82), rgba(3,5,9,.88)),
                 url('{reception_background_uri}') center center / 90% auto fixed no-repeat;
             background-color:#080b10;
         }}
@@ -1653,9 +1653,6 @@ def reception_live_dashboard():
     # =====================================
     # ACTIVITIES ИЗГЛЕД
     # =====================================
-    if view_mode == ACTIVE_VIEW:
-        from minibar_restock import panel as minibar_restock_panel
-        minibar_restock_panel('RECEPTION')
     if view_mode == ACTIVITIES_VIEW:
         room_management_panel()
         return
